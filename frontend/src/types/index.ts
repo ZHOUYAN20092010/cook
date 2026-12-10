@@ -123,6 +123,15 @@ export interface PantrySuggestionPayload {
 export interface KitchenItem {
   id: number | null
   name: string
+  /**
+   * 食材字典里的正名（鸡蛋 / 白菜）。过期啦那边给批次挂的归类，
+   * 匹配菜谱时优先用它；空串 = 没归类，后端会退回商品名。
+   */
+  ingredient: string
+  /** 食材大类（蛋奶/蔬菜…），只用来展示 */
+  ingredient_kind: string
+  /** 别名（西红柿、番茄），后端匹配用，前端一般不用 */
+  ingredient_aliases: string[]
   amount: string
   location: string
   category: string
@@ -182,6 +191,8 @@ export interface KitchenPlan {
   /** 已经过期：只提示处理，不进推荐 */
   expired: KitchenItem[]
   expiring_names: string[]
+  /** 在库但没在过期啦里挂食材的条数：>0 时页面提示去归类，匹配会退化按商品名 */
+  untagged: number
   summary: KitchenSummary
   recipes: KitchenRecipe[]
 }

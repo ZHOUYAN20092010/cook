@@ -528,6 +528,10 @@ def _local_stock(cfg: Any, today: date) -> list[dict[str, Any]]:
             {
                 "id": item.get("id"),
                 "name": item["name"],
+                # 本地表没有食材维度：留空，前端会退回显示商品名
+                "ingredient": "",
+                "ingredient_kind": "",
+                "ingredient_aliases": [],
                 "amount": item.get("amount", ""),
                 "location": item.get("location", ""),
                 "category": "",
@@ -600,19 +604,28 @@ async def kitchen_plan(
         for item in stock
         if item["days_left"] is not None and 0 <= item["days_left"] <= horizon
     ]
-    # 同一食材可能有多条批次（三盒牛奶三个日期），横滑条只按名字留最早到期的那条，
-    # 否则「鸡蛋」会连着出现三遍，看着像列表坏了。
+    # 同一食材可能有多条批次（三盒牛奶三个日期），横滑条只按**食材**留最早到期的那条，
+    # 否则「鸡蛋」会连着出现三遍（不同品牌），看着像列表坏了。
+    # 没挂食材的旧数据退回商品名，行为跟以前一致。
     expiring_unique: list[dict[str, Any]] = []
-    seen_names: set[str] = set()
+    seen_labels: set[str] = set()
     for item in expiring:
-        if item["name"] in seen_names:
+        key = pantry_source.label(item)
+        if key in seen_labels:
             continue
-        seen_names.add(item["name"])
+        seen_labels.add(key)
         expiring_unique.append(item)
 
     expired = [
         item for item in stock if item["days_left"] is not None and item["days_left"] < 0
     ]
+    # 没挂食材的在库商品：食记只能按商品名猜，准确度会打折，页面上提示一句。
+    # 本地表本来就没有这个维度，不算「未归类」，不然每次降级都提示一堆。
+    untagged = (
+        sum(1 for item in stock if not item.get("ingredient"))
+        if origin == "expiry_keeper"
+        else 0
+    )
     return {
         "source": _source_payload(snap, origin),
         "today": today.isoformat(),
@@ -620,7 +633,8 @@ async def kitchen_plan(
         "stock": stock,
         "expiring": expiring_unique,
         "expired": expired,
-        "expiring_names": [item["name"] for item in expiring_unique],
+        "expiring_names": [pantry_source.label(item) for item in expiring_unique],
+        "untagged": untagged,
         "summary": analysed["summary"],
         "recipes": analysed["recipes"][:limit],
     }

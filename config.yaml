@@ -1,5 +1,5 @@
 name: 食记 · 我的食谱
-version: "0.2.0"
+version: "0.2.1"
 slug: cook_recipes
 description: 记录家常菜做法（Vue 3 + aiohttp + SQLite），可在侧栏直接打开
 arch:

@@ -15,17 +15,23 @@
 3. **不写对方的库**：只读。要做「做菜后自动扣库存」是下一步的事，
    需要过期啦提供出库接口，别在这边直接改人家的 SQLite。
 
-匹配口径（有意宽松，因为中餐写法太随意）
-------------------------------------
-- 配料按行写，取每行第一个词当食材名（「番茄 2 个」→「番茄」）；
-- 归一化后：完全相等算命中；短名（≥2 字）被长名包含也算命中，
-  这样「番茄」能吃到库存里的「小番茄」「番茄（散装）」；
-- 单字（盐、糖、葱）只做完全相等，避免「鸡」命中「鸡蛋」这种灾难；
-- 常备调味料（盐、油、生抽、葱姜蒜、水……）不计入缺料，
-  否则每道菜都「缺 3 样」，判断就失去意义了。
+匹配口径（2026-12 起改为「食材字典优先」）
+------------------------------------------
+过期啦新增了一张**食材表**（鸡蛋 / 白菜 / 番茄…），商品和批次上挂一个。
+匹配变成三层，优先级从高到低：
 
-已知限制：别名没覆盖（「西红柿」vs「番茄」要各自出现在一边才能匹配），
-要更准就得建食材字典表，那是另一个工程量。
+1. **食材正名**：批次的 `ingredient` 和配料行完全相等；
+2. **食材别名**：食材表里维护的别名（「西红柿」→「番茄」）；
+3. **商品名兜底**：没挂食材的旧数据才拿批次名去比，规则和以前一样——
+   完全相等算命中；短名（≥2 字）被长名包含也算命中，
+   这样「番茄」能吃到库存里的「小番茄」「番茄（散装）」；
+   单字（盐、糖、葱）只做完全相等，避免「鸡」命中「鸡蛋」这种灾难。
+
+高优先级先比，同一层里再按 FEFO 挑批次。这样既有食品字典带来的准确
+（西红柿/番茄不再各写一边），也不至于让用户升级后没挂食材的库存直接失效。
+
+常备调味料（盐、油、生抽、葱姜蒜、酱类……）仍然不计入缺料，
+否则每道菜都「缺 3 样」，判断就失去意义了。
 """
 
 from __future__ import annotations
@@ -105,6 +111,14 @@ DEFAULT_STAPLES: tuple[str, ...] = (
     "味精",
     "蚝油",
     "豆瓣酱",
+    # 各种「酱」是复合调料，不是「番茄」「辣椒」这些食材本身。
+    # 不列进来的话，「番茄酱 2 勺」会被判成「有番茄」，整道菜的可做判断就虚了
+    "番茄酱",
+    "甜面酱",
+    "芝麻酱",
+    "沙拉酱",
+    "辣椒酱",
+    "花生酱",
     "葱",
     "姜",
     "蒜",
@@ -167,6 +181,44 @@ def _staple_index(name: str, staples: tuple[str, ...]) -> bool:
     return False
 
 
+def _aliases(raw: Any) -> list[str]:
+    """食材别名。过期啦存的是逗号分隔字符串，也兼容数组。"""
+    if isinstance(raw, list):
+        parts = [str(item or "") for item in raw]
+    else:
+        parts = str(raw or "").replace("，", ",").split(",")
+    return [part.strip() for part in parts if part.strip()]
+
+
+# 命中层级：数字越小越可信。食材正名 > 食材别名 > 没挂食材的商品名兜底
+TIER_INGREDIENT = 0
+TIER_ALIAS = 1
+TIER_NAME = 2
+
+
+def _stock_terms(item: dict[str, Any]) -> list[tuple[str, int]]:
+    """
+    一个批次能用来匹配的全部词，带可信层级。
+
+    挂了食材就只用食材正名 + 别名：商品名里常带品牌和规格（「伊利纯牛奶 250ml」），
+    拿它去比菜谱只会误伤。没挂食材的旧数据才退回商品名，保证升级后不失效。
+    """
+    terms: list[tuple[str, int]] = []
+    ingredient = normalize(item.get("ingredient") or "")
+    if ingredient:
+        terms.append((ingredient, TIER_INGREDIENT))
+        for alias in item.get("ingredient_aliases") or []:
+            probe = normalize(alias)
+            if probe and probe != ingredient:
+                terms.append((probe, TIER_ALIAS))
+        return terms
+
+    name = normalize(item.get("name") or "")
+    if name:
+        terms.append((name, TIER_NAME))
+    return terms
+
+
 def _fefo_key(item: dict[str, Any]) -> tuple[int, int]:
     """批次优先级：未过期优先，其中剩余天数少的优先；没过期日的最后，过期的最末。"""
     days = item.get("days_left")
@@ -178,32 +230,46 @@ def _fefo_key(item: dict[str, Any]) -> tuple[int, int]:
 
 
 def _stock_hit(
-    name: str, stock: list[dict[str, Any]], stock_norms: list[str]
+    name: str, stock: list[dict[str, Any]], stock_terms: list[list[tuple[str, int]]]
 ) -> int | None:
     """在库存里找这条配料，命中返回下标（用于统计临期 / 过期命中）。
 
     同一食材常有多批：新买的一盒 + 冰箱里快过期的一盒。必须按 FEFO 挑
     「先用快过期的」，但**不能**让已过期的批次抢走命中——否则一道菜明明
     可以用新鲜牛奶做，却被判成「含过期牛奶」，推荐结果就偏了。
+
+    排序口径：先看命中层级（食材正名 > 别名 > 商品名兜底），
+    同层里再看 FEFO。所以「西红柿」会优先命中食材「番茄」，
+    而不是某个恰好叫「西红柿炒蛋调料」的未归类商品。
     """
     target = normalize(name)
     if not target:
         return None
-    exact: list[int] = []
-    loose: list[int] = []
-    for index, item in enumerate(stock_norms):
-        if not item:
-            continue
-        if item == target:
-            exact.append(index)
-            continue
-        short, long = (target, item) if len(target) <= len(item) else (item, target)
-        if len(short) >= 2 and short in long:
-            loose.append(index)
-    # 完全相等的命中优先于包含匹配，两组内部都按 FEFO 取最优批次
+
+    exact: list[tuple[int, int]] = []
+    loose: list[tuple[int, int]] = []
+    for index, terms in enumerate(stock_terms):
+        best_exact: int | None = None
+        best_loose: int | None = None
+        for term, tier in terms:
+            if not term:
+                continue
+            if term == target:
+                best_exact = tier if best_exact is None else min(best_exact, tier)
+                continue
+            # 单字不参与包含匹配：「油」不能吃「油麦菜」，「鸡」不能吃「鸡蛋」
+            if len(term) < 2:
+                continue
+            if term in target or target in term:
+                best_loose = tier if best_loose is None else min(best_loose, tier)
+        if best_exact is not None:
+            exact.append((best_exact, index))
+        elif best_loose is not None:
+            loose.append((best_loose, index))
+
     for group in (exact, loose):
         if group:
-            return min(group, key=lambda index: _fefo_key(stock[index]))
+            return min(group, key=lambda pair: (pair[0], _fefo_key(stock[pair[1]])))[1]
     return None
 
 
@@ -246,6 +312,11 @@ def prepare_items(raw: Iterable[dict[str, Any]], expiring_days: int, today: date
             {
                 "id": row.get("id"),
                 "name": name,
+                # 食材字典：过期啦那边挂在批次上的归类。没归类就是空串，
+                # 匹配时会退回商品名，见 _stock_terms。
+                "ingredient": str(row.get("ingredient") or "").strip(),
+                "ingredient_kind": str(row.get("ingredient_kind") or "").strip(),
+                "ingredient_aliases": _aliases(row.get("ingredient_aliases")),
                 "amount": amount,
                 "location": str(row.get("location") or "").strip(),
                 "category": str(row.get("category") or "").strip(),
@@ -266,6 +337,17 @@ def prepare_items(raw: Iterable[dict[str, Any]], expiring_days: int, today: date
     return items
 
 
+def label(item: dict[str, Any]) -> str:
+    """
+    展示用的名字：优先食材（鸡蛋），没有才用商品名（鲜鸡蛋 500g）。
+
+    页面上的「先吃掉这些」和「用掉 xx」说食材名更有用——用户要的是
+    「该做鸡蛋了」，不是「该做那盒 500g 的散装鸡蛋了」。同一食材的多批
+    也因此能合成一条，不会连着出现三遍。
+    """
+    return str(item.get("ingredient") or item.get("name") or "")
+
+
 def analyze(
     recipes: Iterable[dict[str, Any]],
     stock: list[dict[str, Any]],
@@ -277,7 +359,7 @@ def analyze(
     返回的每一道都带 cookable / missing / have / expiring，
     前端按 cookable 分段，不需要自己再算一遍。
     """
-    stock_norms = [normalize(item["name"]) for item in stock]
+    stock_terms = [_stock_terms(item) for item in stock]
     # 只把「还没过期、但快到期」的算进推荐加分。
     # 已经过期的不计入：推荐拿过期食材做菜是不负责任的，它们单独提示处理。
     expiring_indexes = {
@@ -309,7 +391,7 @@ def analyze(
             if _staple_index(name, staples):
                 staples_hit.append(line)
                 continue
-            index = _stock_hit(name, stock, stock_norms)
+            index = _stock_hit(name, stock, stock_terms)
             if index is None:
                 missing.append(line)
                 continue
@@ -317,9 +399,9 @@ def analyze(
             if index not in used_indexes:
                 used_indexes.add(index)
                 if index in expiring_indexes:
-                    expiring_used.append(stock[index]["name"])
-                if index in expired_indexes and stock[index]["name"] not in expired_used:
-                    expired_used.append(stock[index]["name"])
+                    expiring_used.append(label(stock[index]))
+                if index in expired_indexes and label(stock[index]) not in expired_used:
+                    expired_used.append(label(stock[index]))
 
         total = len(have) + len(missing)
         results.append(
@@ -362,7 +444,7 @@ def analyze(
             "almost": sum(
                 1 for item in results if not item["cookable"] and item["has_ingredients"] and len(item["missing"]) <= 2
             ),
-            "expiring_items": len({stock[index]["name"] for index in expiring_indexes}),
+            "expiring_items": len({label(stock[index]) for index in expiring_indexes}),
         },
     }
 

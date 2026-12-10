@@ -113,6 +113,14 @@ function daysLabel(item: KitchenItem): string {
   return `${item.days_left} 天后到期`
 }
 
+/**
+ * 展示名：优先过期啦里挂的食材（鸡蛋），没有再退回商品名（鲜鸡蛋 500g）。
+ * 后端已经把同一食材的多批合成一条，这里跟着用同一个口径，两处不会打架。
+ */
+function itemLabel(item: KitchenItem): string {
+  return item.ingredient || item.name
+}
+
 function percent(item: KitchenRecipe): number {
   if (!item.total) return 0
   return Math.round((item.have.length / item.total) * 100)
@@ -129,7 +137,7 @@ function initial(item: KitchenRecipe): string {
       <div>
         <p class="page-kicker">FRIDGE → TABLE</p>
         <h1>能做啥？</h1>
-        <p class="muted">按「过期啦」里的在库食材算，先吃快过期的</p>
+        <p class="muted">按「过期啦」的食材归类算，先吃快过期的</p>
       </div>
       <button
         type="button"
@@ -162,6 +170,12 @@ function initial(item: KitchenRecipe): string {
       只读联动：这里不会改动过期啦的库存，做菜也不会自动扣数。
     </p>
 
+    <!-- 没归类的在库商品只能按商品名猜，准确度会打折；提醒一句比默默变差强 -->
+    <p v-if="plan?.untagged" class="kitchen-untagged">
+      还有 {{ plan.untagged }} 样在库商品没归到食材，只能按商品名对菜谱。
+      去「保质期管家 → 食材」补一下会更准。
+    </p>
+
     <p v-if="error" class="flash flash-error">{{ error }}</p>
 
     <div v-if="loading" class="kitchen-grid" aria-label="加载中">
@@ -184,8 +198,9 @@ function initial(item: KitchenRecipe): string {
             v-for="item in plan.expiring"
             :key="`${item.id}-${item.name}`"
             class="expire-chip"
+            :title="item.ingredient ? item.name : undefined"
           >
-            {{ item.name }}
+            {{ itemLabel(item) }}
             <b>{{ daysLabel(item) }}</b>
           </span>
         </div>
@@ -196,7 +211,7 @@ function initial(item: KitchenRecipe): string {
         另有 {{ plan.expired.length }} 样已过期（{{
           plan.expired
             .slice(0, 4)
-            .map((item) => item.name)
+            .map((item) => itemLabel(item))
             .join('、')
         }}{{ plan.expired.length > 4 ? '…' : '' }}），建议检查后处理，不计入推荐。
       </p>

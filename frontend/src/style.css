@@ -2775,6 +2775,17 @@ body:has(.undo-bar) .fab {
   text-align: center;
 }
 
+/* 未归类提示：不是错误，只是「结果会糙一点」，所以用提示色不用警告色 */
+.kitchen-untagged {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--muted);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .kitchen-card:hover {
     transform: translateY(-2px);
