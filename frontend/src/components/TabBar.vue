@@ -8,6 +8,11 @@ const route = useRoute()
 const tabs = [
   { to: '/', label: '食谱', icon: 'M4 5.5h16M4 12h16M4 18.5h10' },
   {
+    to: '/kitchen',
+    label: '能做啥',
+    icon: 'M7 3v7a2 2 0 0 0 4 0V3M9 10v11M17 3c-1.7 0-3 2.2-3 4.5s1.3 4.5 3 4.5v9',
+  },
+  {
     to: '/calendar',
     label: '日历',
     icon: 'M7 3v3M17 3v3M4.5 9h15M5.5 5h13a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import db
+import pantry_source
 import repository
 from errors import ApiError
 
@@ -315,10 +316,10 @@ _PANTRY_TEXT_FIELDS: dict[str, tuple[str, int]] = {
     "location": ("存放位置", 20),
     "note": ("备注", 200),
 }
-PANTRY_STATUS_EXPIRED = "expired"
-PANTRY_STATUS_EXPIRING = "expiring"
-PANTRY_STATUS_FRESH = "fresh"
-PANTRY_STATUS_UNKNOWN = "unknown"
+PANTRY_STATUS_EXPIRED = pantry_source.PANTRY_STATUS_EXPIRED
+PANTRY_STATUS_EXPIRING = pantry_source.PANTRY_STATUS_EXPIRING
+PANTRY_STATUS_FRESH = pantry_source.PANTRY_STATUS_FRESH
+PANTRY_STATUS_UNKNOWN = pantry_source.PANTRY_STATUS_UNKNOWN
 
 
 def features(cfg: Any) -> dict[str, Any]:
@@ -492,4 +493,151 @@ def pantry_suggestions(cfg: Any, days: Any = None, limit: int = 20) -> dict[str,
         "days": horizon,
         "items": expiring,
         "suggestions": suggestions[:limit],
+    }
+
+
+# ------------------------------------------------- 联动「过期啦」：能做啥
+#
+# 和上面的本地 pantry 不是一回事：
+# - 本地 pantry 是食记自己维护的一张表（FEATURE_PANTRY 开关）；
+# - 这里读的是「过期啦」加载项的在库清单，只读、带缓存、连不上就降级。
+# 两条路最终归一成同一种 item 形状，匹配算法只认形状、不认来源。
+
+
+def _horizon(cfg: Any, days: Any) -> int:
+    """临期天数：不传用配置值，非法值明确报 400。"""
+    if days in (None, ""):
+        return cfg.pantry_expiring_days
+    if isinstance(days, bool) or not isinstance(days, int):
+        raise ApiError(400, "临期天数必须是整数")
+    if not 0 <= days <= 60:
+        raise ApiError(400, "临期天数应在 0 到 60 之间")
+    return days
+
+
+def _local_stock(cfg: Any, today: date) -> list[dict[str, Any]]:
+    """过期啦连不上时退回本地表；模块没启用就是空列表，页面显示「未连接」。"""
+    if not cfg.feature_pantry:
+        return []
+    with db.connect(cfg.db_path) as conn:
+        rows = repository.list_pantry(conn)
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        item = _present_pantry(row, today, cfg.pantry_expiring_days)
+        items.append(
+            {
+                "id": item.get("id"),
+                "name": item["name"],
+                "amount": item.get("amount", ""),
+                "location": item.get("location", ""),
+                "category": "",
+                "image": "",
+                "expires_on": item.get("expires_on", ""),
+                "days_left": item.get("days_left"),
+                "status": item.get("status", PANTRY_STATUS_UNKNOWN),
+            }
+        )
+    return items
+
+
+async def _stock_snapshot(
+    cfg: Any, today: date, *, refresh: bool = False
+) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """取库存，返回 (条目, 数据源快照, 来源标记)。
+
+    来源标记给前端区分文案：过期啦 / 本地表 / 都没有。
+    refresh=True 时无视 TTL（页面上的刷新按钮用它）。
+    """
+    snap = await pantry_source.snapshot(cfg, force=refresh)
+    if snap["ok"]:
+        return snap["items"], snap, "expiry_keeper"
+    local = _local_stock(cfg, today)
+    return local, snap, "local" if local else "none"
+
+
+def _source_payload(snap: dict[str, Any], origin: str) -> dict[str, Any]:
+    return {
+        "origin": origin,
+        "configured": bool(snap.get("url")),
+        "ok": bool(snap.get("ok")),
+        "url": snap.get("url", ""),
+        "error": snap.get("error", ""),
+        "count": snap.get("count", 0),
+        "cached": bool(snap.get("cached")),
+        "fetched_at": snap.get("fetched_at", ""),
+    }
+
+
+async def kitchen_source(cfg: Any) -> dict[str, Any]:
+    """数据源连通性：只探一次，给页面顶部那条状态用。"""
+    snap = await pantry_source.snapshot(cfg)
+    payload = _source_payload(snap, "expiry_keeper" if snap["ok"] else "none")
+    payload["expiring_days"] = cfg.pantry_expiring_days
+    return payload
+
+
+async def kitchen_plan(
+    cfg: Any, days: Any = None, limit: Any = 40, refresh: bool = False
+) -> dict[str, Any]:
+    """全量分析：哪些菜现在就能做、哪些只差一两样、哪些能用掉临期食材。
+
+    每次请求都拿缓存快照，不会把过期啦当数据库打；缓存过期或 refresh=True 才真去连。
+    """
+    horizon = _horizon(cfg, days)
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ApiError(400, "条数必须是整数")
+    limit = max(1, min(limit, 200))
+
+    today = date.today()
+    stock, snap, origin = await _stock_snapshot(cfg, today, refresh=refresh)
+    with db.connect(cfg.db_path) as conn:
+        recipes = repository.recipe_index(conn)
+
+    analysed = pantry_source.analyze(recipes, stock, cfg.pantry_staples, horizon)
+    # 临期（还没过期）才进推荐；已过期的单列，只提示处理，不参与「能做啥」
+    expiring = [
+        item
+        for item in stock
+        if item["days_left"] is not None and 0 <= item["days_left"] <= horizon
+    ]
+    # 同一食材可能有多条批次（三盒牛奶三个日期），横滑条只按名字留最早到期的那条，
+    # 否则「鸡蛋」会连着出现三遍，看着像列表坏了。
+    expiring_unique: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for item in expiring:
+        if item["name"] in seen_names:
+            continue
+        seen_names.add(item["name"])
+        expiring_unique.append(item)
+
+    expired = [
+        item for item in stock if item["days_left"] is not None and item["days_left"] < 0
+    ]
+    return {
+        "source": _source_payload(snap, origin),
+        "today": today.isoformat(),
+        "days": horizon,
+        "stock": stock,
+        "expiring": expiring_unique,
+        "expired": expired,
+        "expiring_names": [item["name"] for item in expiring_unique],
+        "summary": analysed["summary"],
+        "recipes": analysed["recipes"][:limit],
+    }
+
+
+async def kitchen_recipe(cfg: Any, recipe_id: int, days: Any = None) -> dict[str, Any]:
+    """单道菜的备料情况：详情页顶部的「材料齐了 / 还缺几样」。"""
+    horizon = _horizon(cfg, days)
+    with db.connect(cfg.db_path) as conn:
+        row = repository.get_recipe(conn, recipe_id)
+    if row is None:
+        raise ApiError(404, "食谱不存在")
+
+    stock, snap, origin = await _stock_snapshot(cfg, date.today())
+    analysed = pantry_source.analyze([row], stock, cfg.pantry_staples, horizon)
+    return {
+        "recipe": analysed["recipes"][0],
+        "source": _source_payload(snap, origin),
+        "days": horizon,
     }

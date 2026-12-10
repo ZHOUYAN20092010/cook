@@ -4,8 +4,9 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/client'
+import { pantryApi } from '@/api/pantry'
 import { assetUrl } from '@/utils/base'
-import type { CookLog, Recipe } from '@/types'
+import type { CookLog, KitchenRecipePayload, Recipe } from '@/types'
 
 interface IngredientRow {
   name: string
@@ -17,6 +18,11 @@ const router = useRouter()
 
 const recipe = ref<Recipe | null>(null)
 const logs = ref<CookLog[]>([])
+/**
+ * 备料情况：来自「过期啦」联动，纯锦上添花。
+ * 拿不到（对方没启动 / 没配地址）就当没有这一栏，绝不影响食谱本身的展示。
+ */
+const kitchen = ref<KitchenRecipePayload | null>(null)
 const checkedIngredients = ref<number[]>([])
 const checkedSteps = ref<number[]>([])
 const loading = ref(true)
@@ -64,6 +70,15 @@ const totalTime = computed(
   () => (recipe.value?.prep_minutes ?? 0) + (recipe.value?.cook_minutes ?? 0),
 )
 
+async function loadKitchen(id: number) {
+  try {
+    kitchen.value = await pantryApi.kitchenRecipe(id)
+  } catch {
+    // 联动失败是正常降级：没这一栏，不是错误
+    kitchen.value = null
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -86,6 +101,8 @@ async function load() {
   } finally {
     loading.value = false
   }
+  // 不 await：备料栏自己慢慢来，别拖住正文
+  void loadKitchen(id)
 }
 
 // 编辑页保存后回到这里，参数变化要重新拉数据
@@ -285,6 +302,53 @@ async function remove() {
       <div v-if="recipe.tags.length" class="tag-row detail-tags">
         <span v-for="item in recipe.tags" :key="item" class="tag-chip">#{{ item }}</span>
       </div>
+
+      <!-- 备料：能做的第一判断，放在食材清单前面 -->
+      <section v-if="kitchen && kitchen.recipe.has_ingredients" class="panel kitchen-panel">
+        <div class="panel-head">
+          <h2>备料</h2>
+          <span :class="kitchen.recipe.cookable ? 'is-ready' : 'is-short'">
+            {{
+              kitchen.recipe.cookable
+                ? '材料齐了'
+                : `还差 ${kitchen.recipe.missing.length} 样`
+            }}
+          </span>
+        </div>
+        <p v-if="!kitchen.source.ok" class="muted kitchen-note">
+          过期啦没连上，这一栏按食记本地食材估算，仅供参考。
+        </p>
+        <div v-if="kitchen.recipe.expiring.length" class="tag-row">
+          <span
+            v-for="name in kitchen.recipe.expiring"
+            :key="`x-${name}`"
+            class="mini-tag is-expiring"
+          >
+            用掉临期的 {{ name }}
+          </span>
+        </div>
+        <div v-if="kitchen.recipe.expired_used.length" class="tag-row">
+          <span
+            v-for="name in kitchen.recipe.expired_used"
+            :key="`xp-${name}`"
+            class="mini-tag is-warn"
+          >
+            含过期 {{ name }}，下锅前先确认
+          </span>
+        </div>
+        <div v-if="kitchen.recipe.missing.length" class="tag-row">
+          <span
+            v-for="line in kitchen.recipe.missing"
+            :key="`m-${line}`"
+            class="mini-tag is-missing"
+          >
+            缺 {{ line }}
+          </span>
+        </div>
+        <p v-if="kitchen.recipe.staples.length" class="muted kitchen-note">
+          常备不用买：{{ kitchen.recipe.staples.join('、') }}
+        </p>
+      </section>
 
       <section class="panel">
         <div class="panel-head">

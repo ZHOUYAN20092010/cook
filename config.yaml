@@ -1,5 +1,5 @@
 name: 食记 · 我的食谱
-version: "0.1.0"
+version: "0.2.0"
 slug: cook_recipes
 description: 记录家常菜做法（Vue 3 + aiohttp + SQLite），可在侧栏直接打开
 arch:
@@ -19,9 +19,19 @@ ports_description:
 options:
   feature_pantry: false
   pantry_expiring_days: 3
+  # 联动「过期啦」：留空自动探测（容器名 expiry_keeper_v2:8100 → 127.0.0.1:8100）。
+  # 家里换了端口 / 走反代时在这里填完整地址，例如 https://guoqila.kooldns.cn
+  pantry_source_url: ""
+  # 常备调味料，逗号分隔；留空用内置那一串（盐糖油生抽葱姜蒜水……）
+  pantry_staples: ""
+  # 库存快照缓存（秒）。过期啦没启动时，失败结果也缓存这么久，避免每次点都等超时
+  pantry_cache_seconds: 60
 schema:
   feature_pantry: bool
   pantry_expiring_days: int(0,60)
+  pantry_source_url: str?
+  pantry_staples: str?
+  pantry_cache_seconds: int(0,3600)
 
 build:
   args:

@@ -39,6 +39,13 @@ const router = createRouter({
       meta: { title: '贴纸墙', hideChrome: true },
     },
     {
+      // 联动「过期啦」：拿在库食材反查能做哪道菜
+      path: '/kitchen',
+      name: 'kitchen',
+      component: () => import('@/views/KitchenView.vue'),
+      meta: { title: '能做啥', hideChrome: true },
+    },
+    {
       path: '/recipe/:id',
       name: 'recipe-detail',
       component: () => import('@/views/RecipeDetailView.vue'),

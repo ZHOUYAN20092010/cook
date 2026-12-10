@@ -1078,6 +1078,8 @@ p {
 .glass-section {
   display: grid;
   gap: 4px;
+  /* grid item 默认 min-width:auto，长标签会把面板顶出屏幕；统一收一道 */
+  min-width: 0;
   padding: 18px;
   border: 1px solid var(--glass-border);
   border-radius: 26px;
@@ -2467,6 +2469,333 @@ body:has(.undo-bar) .fab {
   .dish-photo {
     padding: 5px;
     border-radius: 20px;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 能做啥（联动「过期啦」）：数据源状态条 + 临期横滑条 + 可做性卡片
+ *
+ * 配色沿用 Foodii：白卡、奶油底、accent 高亮。
+ * 「材料齐」用绿、「缺料」用 danger，但都压成浅底小字，
+ * 免得整页都是警示色，抢了照片墙的风头。
+ * ------------------------------------------------------------------ */
+
+.kitchen-page {
+  gap: 14px;
+  /* 横滑条 / 长标签的 min-content 会沿着 grid 一路往上撑，最终把整页撑宽
+     （表现为卡片右边缘顶出屏幕、右边距消失）。在页面级兜一道。 */
+  overflow: hidden;
+}
+
+.kitchen-page > * {
+  min-width: 0;
+}
+
+.kitchen-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kitchen-head h1 {
+  margin: 2px 0 4px;
+  font-size: clamp(1.6rem, 5vw, 2.1rem);
+  letter-spacing: -0.03em;
+}
+
+.kitchen-head .muted {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+/* 数据源状态：连上=绿点，用本地表=黄点，没连上=灰点 */
+.source-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(10px);
+}
+
+.source-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+
+.source-bar.is-local .source-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--fill-strong);
+}
+
+.source-bar.is-off .source-dot {
+  background: var(--muted);
+  box-shadow: 0 0 0 3px var(--separator);
+}
+
+.source-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.source-text strong {
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.source-text small {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.kitchen-expiring {
+  display: grid;
+  gap: 2px;
+}
+
+.expire-chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.expire-chip b {
+  color: var(--accent-deep);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.expire-chip.is-expired {
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+  color: var(--danger);
+}
+
+.kitchen-expired {
+  padding: 9px 13px;
+  margin: 0;
+  border-left: 3px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: 0 12px 12px 0;
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  color: var(--muted);
+  font-size: 0.6875rem;
+  line-height: 1.45;
+}
+
+.kitchen-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.kitchen-stats strong {
+  margin-right: 3px;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 750;
+}
+
+.kitchen-grid {
+  display: grid;
+  /* minmax(0,1fr) 不能省：卡片里 h3 是 flex，min-content 会把列撑宽导致第三列溢出 */
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.kitchen-card {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  /* 卡片内部一律不越界：进度条、长标签在小屏上最容易顶破圆角 */
+  overflow: hidden;
+  padding: 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: inherit;
+  text-decoration: none;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+/* 材料齐的卡片镶一圈绿边：扫一眼就知道哪些能直接开火 */
+.kitchen-card.is-ready {
+  border-color: color-mix(in srgb, var(--green) 32%, var(--glass-border));
+}
+
+.kitchen-thumb {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--fill);
+  color: var(--accent-deep);
+  font-size: 1.5rem;
+  font-weight: 750;
+}
+
+.kitchen-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.kitchen-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  align-content: start;
+}
+
+.kitchen-body h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+
+.ready-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 0.625rem;
+  font-weight: 750;
+}
+
+.kitchen-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.kitchen-bar {
+  width: 100%;
+  max-width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--separator);
+}
+
+.kitchen-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.kitchen-card.is-ready .kitchen-bar i {
+  background: var(--green);
+}
+
+.kitchen-tags {
+  margin-top: 2px;
+}
+
+.kitchen-tags .mini-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fill);
+  font-weight: 650;
+}
+
+.mini-tag.is-expiring {
+  background: var(--fill-strong);
+  color: var(--accent-deep);
+}
+
+.mini-tag.is-missing {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+/* 「含过期食材」：比缺料更该被看见，但别用 danger 红去吓人 */
+.mini-tag.is-warn {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent-deep);
+}
+
+.kitchen-panel .panel-head .is-ready {
+  color: var(--green);
+  font-weight: 700;
+}
+
+.kitchen-panel .panel-head .is-short {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.kitchen-note {
+  margin: 0;
+  font-size: 0.6875rem;
+}
+
+.kitchen-empty {
+  padding: 18px 0;
+  margin: 0;
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+.kitchen-foot {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kitchen-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+  }
+}
+
+/* 宽屏下三段文字很短，满宽会显得空；收成一条居中的胶囊，视线更集中 */
+@media (min-width: 760px) {
+  .kitchen-page .segmented {
+    width: fit-content;
+    min-width: 360px;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 639px) {
+  .kitchen-thumb {
+    width: 62px;
+    height: 62px;
+    font-size: 1.25rem;
   }
 }
 

@@ -111,3 +111,83 @@ export interface PantrySuggestionPayload {
   items: PantryItem[]
   suggestions: PantrySuggestion[]
 }
+
+/* ------------------------------------------------------------------ *
+ * 联动「过期啦」：只读对方库存，算「现在能做哪道菜」
+ *
+ * 注意 KitchenItem 和 PantryItem 形状几乎一样，但来源不同：
+ * 前者来自过期啦的 /api/items，后者来自食记自己的 pantry 表。
+ * 后端会把两边归一成同一形状，前端不用关心区别。
+ * ------------------------------------------------------------------ */
+
+export interface KitchenItem {
+  id: number | null
+  name: string
+  amount: string
+  location: string
+  category: string
+  image: string
+  expires_on: string
+  days_left: number | null
+  status: PantryStatus
+}
+
+/** 数据源状态：origin=none 表示过期啦没连上、本地表也没开 */
+export interface KitchenSource {
+  origin: 'expiry_keeper' | 'local' | 'none'
+  configured: boolean
+  ok: boolean
+  url: string
+  error: string
+  count: number
+  cached: boolean
+  fetched_at: string
+}
+
+export interface KitchenRecipe {
+  recipe_id: number
+  title: string
+  category: string
+  image: string
+  favorite: boolean
+  /** 计入判断的配料行数（常备调料不算在内） */
+  total: number
+  have: string[]
+  missing: string[]
+  /** 命中的常备调料，只作说明，不影响 cookable */
+  staples: string[]
+  /** 这道菜能用掉的临期食材名 */
+  expiring: string[]
+  /** 这道菜用到的已过期食材名：仍然算材料齐，但页面要提醒 */
+  expired_used: string[]
+  cookable: boolean
+  coverage: number
+  has_ingredients: boolean
+}
+
+export interface KitchenSummary {
+  recipes: number
+  cookable: number
+  almost: number
+  expiring_items: number
+}
+
+export interface KitchenPlan {
+  source: KitchenSource
+  today: string
+  days: number
+  stock: KitchenItem[]
+  /** 还没过期、但 days 天内到期：参与推荐加分 */
+  expiring: KitchenItem[]
+  /** 已经过期：只提示处理，不进推荐 */
+  expired: KitchenItem[]
+  expiring_names: string[]
+  summary: KitchenSummary
+  recipes: KitchenRecipe[]
+}
+
+export interface KitchenRecipePayload {
+  recipe: KitchenRecipe
+  source: KitchenSource
+  days: number
+}

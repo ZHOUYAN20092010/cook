@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pantry_source
+
 BASE_DIR = Path(__file__).resolve().parent
 
 
@@ -33,6 +35,16 @@ def _env_int(name: str, default: int) -> int:
         raise ConfigError(f"{name} 必须是整数，当前值：{raw!r}") from exc
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是数字，当前值：{raw!r}") from exc
+
+
 def _env_bool(name: str, default: bool = False) -> bool:
     """功能开关统一口径：1/true/yes/on 为开，其余非空值为关。"""
     raw = os.getenv(name, "").strip().lower()
@@ -46,6 +58,12 @@ def _env_list(name: str) -> tuple[str, ...]:
     if not raw:
         return ()
     return tuple(item.strip().rstrip("/") for item in raw.split(",") if item.strip())
+
+
+def _split_list(raw: str) -> tuple[str, ...]:
+    """options 里的逗号文本 → 元组；中文逗号也认。"""
+    text = (raw or "").replace("，", ",")
+    return tuple(item.strip() for item in text.split(",") if item.strip())
 
 
 def _load_options() -> dict[str, Any]:
@@ -77,6 +95,14 @@ class Config:
     feature_pantry: bool
     # 临期阈值（天），也是反查接口的默认值。
     pantry_expiring_days: int
+    # 联动「过期啦」：留空表示自动探测（HA 容器名 → 127.0.0.1:8100）。
+    # 填了就只试这一个地址，家里换了端口 / 反代时用得上。
+    pantry_source_url: str
+    # 单次 HTTP 超时（秒）与快照缓存（秒）。缓存让过期啦不在时页面不卡。
+    pantry_source_timeout: float
+    pantry_cache_seconds: int
+    # 常备调味料：菜谱里出现这些就算「有」，不计入缺料。
+    pantry_staples: tuple[str, ...]
 
 
 def load() -> Config:
@@ -122,9 +148,23 @@ def load() -> Config:
         frame_ancestors=_env_list("FRAME_ANCESTORS") or ("*",),
         feature_pantry=_flag("FEATURE_PANTRY", "feature_pantry"),
         pantry_expiring_days=_int("PANTRY_EXPIRING_DAYS", "pantry_expiring_days", 3),
+        pantry_source_url=_text("PANTRY_SOURCE_URL", "pantry_source_url", ""),
+        pantry_source_timeout=_env_float("PANTRY_SOURCE_TIMEOUT", 3.0),
+        pantry_cache_seconds=_int("PANTRY_CACHE_SECONDS", "pantry_cache_seconds", 60),
+        pantry_staples=_env_list("PANTRY_STAPLES")
+        or _split_list(_text("PANTRY_STAPLES", "pantry_staples", ""))
+        or pantry_source.DEFAULT_STAPLES,
     )
     if not 0 <= cfg.port <= 65535:
         raise ConfigError(f"PORT 超出范围：{cfg.port}")
     if not 0 <= cfg.pantry_expiring_days <= 60:
         raise ConfigError(f"PANTRY_EXPIRING_DAYS 应在 0 到 60 之间：{cfg.pantry_expiring_days}")
+    if not 0.5 <= cfg.pantry_source_timeout <= 30:
+        raise ConfigError(
+            f"PANTRY_SOURCE_TIMEOUT 应在 0.5 到 30 秒之间：{cfg.pantry_source_timeout}"
+        )
+    if not 0 <= cfg.pantry_cache_seconds <= 3600:
+        raise ConfigError(
+            f"PANTRY_CACHE_SECONDS 应在 0 到 3600 之间：{cfg.pantry_cache_seconds}"
+        )
     return cfg

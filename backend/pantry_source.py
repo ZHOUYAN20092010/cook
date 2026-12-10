@@ -1,0 +1,484 @@
+"""
+「过期啦」联动：把保质期管家里的在库食材，变成食谱的备料判断。
+
+为什么走 HTTP 不读库
+--------------------
+两个 App 是两个 HA 加载项，各自一个容器、各自的数据卷，文件系统不互通；
+过期啦的 `GET /api/items?filter=active` 已经是稳定契约，读接口比猜库文件路径稳。
+
+三条硬约定
+----------
+1. **失败绝不冒泡成 500**：拉不到就返回 ok=False + error，页面降级成「未连接」，
+   食谱的增删改查完全不受影响——这是两个 App 解耦的前提。
+2. **进程内 TTL 缓存 + 并发合并**：翻一次「能做啥」不该打过期啦好几次；
+   过期啦没启动时也能立刻拿到上一次的降级结果，而不是每点一次卡 3 秒。
+3. **不写对方的库**：只读。要做「做菜后自动扣库存」是下一步的事，
+   需要过期啦提供出库接口，别在这边直接改人家的 SQLite。
+
+匹配口径（有意宽松，因为中餐写法太随意）
+------------------------------------
+- 配料按行写，取每行第一个词当食材名（「番茄 2 个」→「番茄」）；
+- 归一化后：完全相等算命中；短名（≥2 字）被长名包含也算命中，
+  这样「番茄」能吃到库存里的「小番茄」「番茄（散装）」；
+- 单字（盐、糖、葱）只做完全相等，避免「鸡」命中「鸡蛋」这种灾难；
+- 常备调味料（盐、油、生抽、葱姜蒜、水……）不计入缺料，
+  否则每道菜都「缺 3 样」，判断就失去意义了。
+
+已知限制：别名没覆盖（「西红柿」vs「番茄」要各自出现在一边才能匹配），
+要更准就得建食材字典表，那是另一个工程量。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from datetime import date
+from typing import Any, Iterable
+
+import aiohttp
+
+# ---------------------------------------------------------------------------
+# 状态口径：和前端 / 现有本地 pantry 模块共用同一组字符串
+# ---------------------------------------------------------------------------
+
+PANTRY_STATUS_EXPIRED = "expired"
+PANTRY_STATUS_EXPIRING = "expiring"
+PANTRY_STATUS_FRESH = "fresh"
+PANTRY_STATUS_UNKNOWN = "unknown"
+
+#: 过期啦默认监听的应用端口（config.yaml 里 8100/tcp）
+DEFAULT_PORT = 8100
+
+#: 候选地址：HA 加载项同网络下按容器名找，本地开发退回 127.0.0.1。
+#: 顺序有讲究——写错了只是多试一次，比让用户去查容器名友好。
+_CANDIDATE_HOSTS: tuple[str, ...] = (
+    "expiry_keeper_v2",
+    "addon_local_expiry_keeper_v2",
+    "127.0.0.1",
+    "localhost",
+)
+
+#: 全角 → 半角（数字、字母、标点）；中文标点不在这个区间，保持原样
+_FULLWIDTH = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}
+#: 括号里的补充说明不参与匹配：「鸡蛋（约 2 个）」→「鸡蛋」
+_BRACKETS = re.compile(r"[（(【\[][^)）】\]]*[)）】\]]")
+#: 名称结束的位置：空白、数字、斜杠（「500g」「2/3 个」）
+_NAME_END = re.compile(r"[\s0-9/／]+")
+#: 行尾的模糊用量
+_VAGUE_AMOUNT = re.compile(r"(适量|少许|若干|一些|些许|按需)$")
+#: 单字调料的常见切配后缀：「葱花」「蒜末」「姜片」「葱段」都还是常备
+_STAPLE_SUFFIX = ("花", "末", "丝", "片", "段", "蓉", "泥", "碎", "粒", "汁", "粉", "瓣")
+#: 菜谱里出现但不需要「在库」的常备项
+DEFAULT_STAPLES: tuple[str, ...] = (
+    "盐",
+    "食盐",
+    "糖",
+    "白糖",
+    "冰糖",
+    "红糖",
+    "油",
+    "食用油",
+    "植物油",
+    "橄榄油",
+    "香油",
+    "生抽",
+    "老抽",
+    "酱油",
+    "醋",
+    "香醋",
+    "陈醋",
+    "料酒",
+    "黄酒",
+    "淀粉",
+    "生粉",
+    "胡椒粉",
+    "白胡椒",
+    "黑胡椒",
+    "花椒",
+    "八角",
+    "桂皮",
+    "香叶",
+    "干辣椒",
+    "辣椒粉",
+    "鸡精",
+    "味精",
+    "蚝油",
+    "豆瓣酱",
+    "葱",
+    "姜",
+    "蒜",
+    "水",
+    "清水",
+    "温水",
+    "热水",
+    "冰块",
+)
+
+# 缓存：key = 用户配置的地址或 "auto"，value = (monotonic 时间, 快照)
+_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_LOCK = asyncio.Lock()
+# 探测成功后记住这个地址，下次先试它，不必再陪跑其余候选
+_RESOLVED = ""
+
+
+# ---------------------------------------------------------------------------
+# 名称归一化与匹配（纯函数，方便单测）
+# ---------------------------------------------------------------------------
+
+
+def normalize(text: str) -> str:
+    """统一大小写 / 全半角 / 空白，去掉括号补充说明。"""
+    body = _BRACKETS.sub("", text or "")
+    body = body.translate(_FULLWIDTH)
+    return re.sub(r"\s+", "", body).lower()
+
+
+def ingredient_name(line: str) -> str:
+    """从一行配料里抠出食材名：「番茄 2 个」→「番茄」，「盐适量」→「盐」。"""
+    text = _BRACKETS.sub("", line or "").strip()
+    text = _VAGUE_AMOUNT.sub("", text)
+    head = _NAME_END.split(text, maxsplit=1)[0]
+    return head.strip(" ·-—:：、,，")
+
+
+def _staple_index(name: str, staples: tuple[str, ...]) -> bool:
+    """是不是常备调味料。
+
+    单字只在「完全相等」或「加了个切配后缀」时算：
+    「葱花」「蒜末」「姜片」是常备，「油麦菜」「蒜苗」不是。
+    两字以上允许被更长的名字包含：「干辣椒」算「辣椒」，「白胡椒粉」算「胡椒粉」。
+    """
+    target = normalize(name)
+    if not target:
+        return False
+    for item in staples:
+        staple = normalize(item)
+        if not staple:
+            continue
+        if target == staple:
+            return True
+        if len(staple) == 1:
+            if target.startswith(staple) and target[len(staple):] in _STAPLE_SUFFIX:
+                return True
+            continue
+        if staple in target:
+            return True
+    return False
+
+
+def _stock_hit(name: str, stock_norms: list[str]) -> int | None:
+    """在库存里找这条配料，命中返回下标（用于统计临期命中）。"""
+    target = normalize(name)
+    if not target:
+        return None
+    for index, item in enumerate(stock_norms):
+        if item and item == target:
+            return index
+    for index, item in enumerate(stock_norms):
+        if not item:
+            continue
+        short, long = (target, item) if len(target) <= len(item) else (item, target)
+        if len(short) >= 2 and short in long:
+            return index
+    return None
+
+
+def prepare_items(raw: Iterable[dict[str, Any]], expiring_days: int, today: date | None = None) -> list[dict[str, Any]]:
+    """把过期啦的批次统一成前端要的形状，并补 days_left / status。"""
+    today = today or date.today()
+    items: list[dict[str, Any]] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()
+        if not name:
+            continue
+        expires_on = str(row.get("expire_on") or row.get("expires_on") or "").strip()
+        days_left: int | None = None
+        if expires_on:
+            try:
+                days_left = (date.fromisoformat(expires_on) - today).days
+            except ValueError:
+                days_left = None
+        if days_left is None:
+            status = PANTRY_STATUS_UNKNOWN
+        elif days_left < 0:
+            status = PANTRY_STATUS_EXPIRED
+        elif days_left <= expiring_days:
+            status = PANTRY_STATUS_EXPIRING
+        else:
+            status = PANTRY_STATUS_FRESH
+
+        qty = row.get("qty")
+        unit = str(row.get("unit") or "").strip()
+        amount = ""
+        if isinstance(qty, (int, float)) and not isinstance(qty, bool):
+            number = f"{qty:g}"
+            amount = f"{number}{unit}" if unit else number
+        elif isinstance(row.get("amount"), str):
+            amount = row["amount"].strip()
+
+        items.append(
+            {
+                "id": row.get("id"),
+                "name": name,
+                "amount": amount,
+                "location": str(row.get("location") or "").strip(),
+                "category": str(row.get("category") or "").strip(),
+                "image": str(row.get("image") or "").strip(),
+                "expires_on": expires_on,
+                "days_left": days_left,
+                "status": status,
+            }
+        )
+    # 有日期的排前面，按天数升序；没日期的沉底（和过期啦自己的排序一致）
+    items.sort(
+        key=lambda item: (
+            item["days_left"] is None,
+            item["days_left"] if item["days_left"] is not None else 0,
+            item["name"],
+        )
+    )
+    return items
+
+
+def analyze(
+    recipes: Iterable[dict[str, Any]],
+    stock: list[dict[str, Any]],
+    staples: tuple[str, ...],
+    expiring_days: int,
+) -> dict[str, Any]:
+    """逐道菜算「用什么、缺什么、能不能做」。
+
+    返回的每一道都带 cookable / missing / have / expiring，
+    前端按 cookable 分段，不需要自己再算一遍。
+    """
+    stock_norms = [normalize(item["name"]) for item in stock]
+    # 只把「还没过期、但快到期」的算进推荐加分。
+    # 已经过期的不计入：推荐拿过期食材做菜是不负责任的，它们单独提示处理。
+    expiring_indexes = {
+        index
+        for index, item in enumerate(stock)
+        if item["days_left"] is not None and 0 <= item["days_left"] <= expiring_days
+    }
+    expired_indexes = {
+        index
+        for index, item in enumerate(stock)
+        if item["days_left"] is not None and item["days_left"] < 0
+    }
+
+    results: list[dict[str, Any]] = []
+    for recipe in recipes:
+        raw_text = str(recipe.get("ingredients") or "")
+        lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+        have: list[str] = []
+        missing: list[str] = []
+        staples_hit: list[str] = []
+        expiring_used: list[str] = []
+        expired_used: list[str] = []
+        used_indexes: set[int] = set()
+
+        for line in lines:
+            name = ingredient_name(line)
+            if not name:
+                continue
+            if _staple_index(name, staples):
+                staples_hit.append(line)
+                continue
+            index = _stock_hit(name, stock_norms)
+            if index is None:
+                missing.append(line)
+                continue
+            have.append(line)
+            if index not in used_indexes:
+                used_indexes.add(index)
+                if index in expiring_indexes:
+                    expiring_used.append(stock[index]["name"])
+                if index in expired_indexes and stock[index]["name"] not in expired_used:
+                    expired_used.append(stock[index]["name"])
+
+        total = len(have) + len(missing)
+        results.append(
+            {
+                "recipe_id": recipe.get("id"),
+                "title": str(recipe.get("title") or ""),
+                "category": str(recipe.get("category") or ""),
+                "image": str(recipe.get("image") or ""),
+                "favorite": bool(recipe.get("favorite")),
+                "total": total,
+                "have": have,
+                "missing": missing,
+                "staples": staples_hit,
+                "expiring": expiring_used,
+                # 用到了过期食材：仍然算「材料齐」，但页面要提醒，别让人以为是新鲜的
+                "expired_used": expired_used,
+                "cookable": bool(total) and not missing,
+                "coverage": round(len(have) / total, 2) if total else 0.0,
+                "has_ingredients": bool(lines),
+            }
+        )
+
+    # 能做的排前面；同样能做，用掉的临期食材越多越靠前，其次少碰过期食材，
+    # 再看得补几样。这样「番茄炒蛋」会排在「用过期生菜凑出来的一道」前面。
+    results.sort(
+        key=lambda item: (
+            not item["cookable"],
+            -len(item["expiring"]),
+            len(item["expired_used"]),
+            len(item["missing"]),
+            -item["coverage"],
+            item["title"],
+        )
+    )
+    return {
+        "recipes": results,
+        "summary": {
+            "recipes": len(results),
+            "cookable": sum(1 for item in results if item["cookable"]),
+            "almost": sum(
+                1 for item in results if not item["cookable"] and item["has_ingredients"] and len(item["missing"]) <= 2
+            ),
+            "expiring_items": len({stock[index]["name"] for index in expiring_indexes}),
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# 取数：候选地址探测 + TTL 缓存
+# ---------------------------------------------------------------------------
+
+
+def _candidate_urls(configured: str) -> list[str]:
+    """候选地址。
+
+    用户显式配了地址就只认它（配错了应该报错让人看见，而不是偷偷连到别的实例）；
+    没配才按容器名 → 本机逐层试。
+    """
+    if configured:
+        return [configured.rstrip("/")]
+    return [f"http://{host}:{DEFAULT_PORT}" for host in _CANDIDATE_HOSTS]
+
+
+async def _probe(
+    urls: list[str], timeout: float
+) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """并行试所有候选，返回 (命中的地址, 条目, 失败原因列表)。
+
+    并行是为了别让「连不上」把页面拖成 4×超时：
+    串行时 4 个地址各等 3 秒，打开一次页面要 12 秒；并行最多等一个超时。
+    """
+    outcomes = await asyncio.gather(
+        *[_fetch_items(url, timeout) for url in urls], return_exceptions=True
+    )
+    errors: list[str] = []
+    for url, outcome in zip(urls, outcomes):
+        if isinstance(outcome, Exception):
+            errors.append(f"{url} → {type(outcome).__name__}")
+            continue
+        return url, outcome, errors
+    return "", [], errors or ["没有可用的候选地址"]
+
+
+async def _fetch_items(url: str, timeout: float) -> list[dict[str, Any]]:
+    """拉在库清单。非 200 或 JSON 形状不对都当失败，交给上层换下一个地址。"""
+    client_timeout = aiohttp.ClientTimeout(total=timeout)
+    async with aiohttp.ClientSession(timeout=client_timeout) as session:
+        async with session.get(f"{url}/api/items", params={"filter": "active"}) as response:
+            if response.status != 200:
+                raise RuntimeError(f"HTTP {response.status}")
+            data = await response.json(content_type=None)
+    if not isinstance(data, list):
+        raise RuntimeError("返回的不是数组")
+    return [row for row in data if isinstance(row, dict)]
+
+
+def _snapshot_payload(
+    *,
+    ok: bool,
+    url: str,
+    items: list[dict[str, Any]],
+    error: str,
+    cached: bool,
+    fallback: str,
+) -> dict[str, Any]:
+    return {
+        "ok": ok,
+        "url": url,
+        "items": items,
+        "count": len(items),
+        "error": error,
+        "cached": cached,
+        "fallback": fallback,
+        "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
+async def snapshot(cfg: Any, *, force: bool = False) -> dict[str, Any]:
+    """拿到当前库存快照；永远返回 dict，不会抛异常。
+
+    cfg 需要的字段：pantry_source_url / pantry_source_timeout /
+    pantry_cache_seconds / pantry_expiring_days。
+    缓存是按「配置的地址」分桶的，改了地址不会吃到旧桶的数据。
+    """
+    configured = (cfg.pantry_source_url or "").strip()
+    bucket = configured or "auto"
+    ttl = max(0, int(cfg.pantry_cache_seconds))
+    now = time.monotonic()
+
+    if not force:
+        hit = _CACHE.get(bucket)
+        if hit and now - hit[0] < ttl:
+            payload = dict(hit[1])
+            payload["cached"] = True
+            return payload
+
+    # 并发合并：同时来十个请求，只有一个真去连过期啦
+    async with _LOCK:
+        if not force:
+            hit = _CACHE.get(bucket)
+            if hit and time.monotonic() - hit[0] < ttl:
+                payload = dict(hit[1])
+                payload["cached"] = True
+                return payload
+
+        global _RESOLVED
+
+        urls = _candidate_urls(configured)
+        # 上次成功的地址放最前面：常见情况是「一直用同一个」，省掉无谓猜测
+        if _RESOLVED and _RESOLVED in urls:
+            urls = [_RESOLVED] + [url for url in urls if url != _RESOLVED]
+
+        if len(urls) == 1:
+            try:
+                raw = await _fetch_items(urls[0], cfg.pantry_source_timeout)
+                hit_url, items_raw, errors = urls[0], raw, []
+            except Exception as exc:  # noqa: BLE001
+                hit_url, items_raw, errors = "", [], [f"{urls[0]} → {type(exc).__name__}"]
+        else:
+            hit_url, items_raw, errors = await _probe(urls, cfg.pantry_source_timeout)
+
+        if hit_url:
+            _RESOLVED = hit_url
+            items = prepare_items(items_raw, cfg.pantry_expiring_days)
+            payload = _snapshot_payload(
+                ok=True, url=hit_url, items=items, error="", cached=False, fallback=""
+            )
+            _CACHE[bucket] = (time.monotonic(), payload)
+            return payload
+
+        payload = _snapshot_payload(
+            ok=False,
+            url=configured,
+            items=[],
+            error="；".join(errors),
+            cached=False,
+            fallback="",
+        )
+        _CACHE[bucket] = (time.monotonic(), payload)
+        return payload
+
+
+def invalidate() -> None:
+    """清缓存。调试用：改完过期啦数据不想等 TTL 就调它。"""
+    _CACHE.clear()
