@@ -1,0 +1,14 @@
+# 加载项构建上下文 = pack-addon.sh 产出的目录（只含 backend/ + frontend/dist）。
+# 注意：不能排除 frontend/dist，镜像里的静态页就是它。
+**/__pycache__
+**/*.pyc
+**/.venv
+**/node_modules
+backend/data
+frontend/src
+frontend/public
+frontend/.vscode
+.git
+.env
+.env.*
+*.md

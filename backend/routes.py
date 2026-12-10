@@ -1,0 +1,235 @@
+"""
+HTTP 控制器：解析请求 → 调 service → 返回 JSON。
+
+路由总表（文件底部 register）：
+  GET    /health                  存活检查
+  GET    /api/recipes             列表（?q=&category=&tag=&favorite=1&cooked=yes|no）
+  POST   /api/recipes             新建，201
+  GET    /api/recipes/{id}        详情
+  PUT/PATCH /api/recipes/{id}     部分更新
+  DELETE /api/recipes/{id}        删除，204
+  POST   /api/recipes/{id}/cover  上传封面（multipart，字段名 file）
+  GET    /api/recipes/{id}/cook-logs   这道菜的全部做菜记录
+  POST   /api/recipes/{id}/cook-logs   打卡做菜 {cooked_on, note}
+  DELETE /api/cook-logs/{log_id}  删除一条做菜记录
+  GET    /api/calendar?month=YYYY-MM   月度日历
+  GET    /api/stats               食谱 / 收藏 / 做菜总数（含做过与没做过的道数）
+  GET    /api/categories          分类候选（带数量）
+  GET    /api/features            功能开关快照（前端据此隐藏入口）
+  --- 以下为食材保管（预留，FEATURE_PANTRY=1 才放行，否则 501） ---
+  GET    /api/pantry              在库食材（含 days_left / status）
+  POST   /api/pantry              新增食材，201
+  GET    /api/pantry/{id}         单条
+  PUT/PATCH /api/pantry/{id}      部分更新
+  DELETE /api/pantry/{id}         删除（吃完 / 丢弃），204
+  GET    /api/pantry/suggestions?days=&limit=  临期食材反查能做的菜
+
+【加接口】先在 service 写业务函数，再来这里加 handler 和 register 一行。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from aiohttp import web
+
+import service
+from errors import ApiError
+
+
+def _cfg(request: web.Request) -> Any:
+    return request.app["cfg"]
+
+
+def _recipe_id(request: web.Request) -> int:
+    try:
+        return int(request.match_info["id"])
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, "食谱 id 必须是整数") from exc
+
+
+def _int_id(request: web.Request, label: str) -> int:
+    try:
+        return int(request.match_info["id"])
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, f"{label} id 必须是整数") from exc
+
+
+def _query_int(value: str, label: str, default: int | None = None) -> int | None:
+    """查询参数里的整数；空串用 default，非数字直接 400。"""
+    if not value.strip():
+        return default
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ApiError(400, f"{label}必须是整数") from exc
+
+
+def _require_pantry(cfg: Any) -> None:
+    """功能开关：关着的时候接口明确回「未启用」，而不是假装 404。"""
+    if not cfg.feature_pantry:
+        raise ApiError(501, "食材保管模块未启用，设置 FEATURE_PANTRY=1 后重启后端")
+
+
+async def _json_body(request: web.Request) -> Any:
+    try:
+        return await request.json()
+    except (ValueError, web.HTTPException) as exc:
+        raise ApiError(400, "请求体不是合法 JSON") from exc
+
+
+async def health(_: web.Request) -> web.StreamResponse:
+    return web.json_response({"ok": True})
+
+
+async def list_recipes(request: web.Request) -> web.StreamResponse:
+    params = request.rel_url.query
+    return web.json_response(
+        service.list_recipes(
+            _cfg(request),
+            q=params.get("q", ""),
+            category=params.get("category", ""),
+            tag=params.get("tag", ""),
+            favorite=params.get("favorite", "") in ("1", "true", "True"),
+            cooked=params.get("cooked", ""),
+        )
+    )
+
+
+async def create_recipe(request: web.Request) -> web.StreamResponse:
+    return web.json_response(
+        service.create_recipe(_cfg(request), await _json_body(request)), status=201
+    )
+
+
+async def get_recipe(request: web.Request) -> web.StreamResponse:
+    return web.json_response(service.get_recipe(_cfg(request), _recipe_id(request)))
+
+
+async def update_recipe(request: web.Request) -> web.StreamResponse:
+    return web.json_response(
+        service.update_recipe(
+            _cfg(request), _recipe_id(request), await _json_body(request)
+        )
+    )
+
+
+async def delete_recipe(request: web.Request) -> web.StreamResponse:
+    service.delete_recipe(_cfg(request), _recipe_id(request))
+    return web.Response(status=204)
+
+
+async def list_categories(request: web.Request) -> web.StreamResponse:
+    return web.json_response(service.list_categories(_cfg(request)))
+
+
+async def upload_cover(request: web.Request) -> web.StreamResponse:
+    reader = await request.multipart()
+    field = await reader.next()
+    if field is None or field.name != "file":
+        raise ApiError(400, "请选择名为 file 的图片字段")
+    content_type = field.headers.get("Content-Type", "")
+    content = await field.read(decode=False)
+    image = service.save_cover(
+        _cfg(request), _recipe_id(request), content_type, content
+    )
+    return web.json_response({"image": image})
+
+
+async def recipe_cook_logs(request: web.Request) -> web.StreamResponse:
+    recipe_id = _recipe_id(request)
+    if request.method == "POST":
+        body = await _json_body(request)
+        log = service.add_cook_log(
+            _cfg(request),
+            recipe_id,
+            body.get("cooked_on") if isinstance(body, dict) else None,
+            body.get("note", "") if isinstance(body, dict) else "",
+        )
+        return web.json_response(log, status=201)
+    return web.json_response(service.list_cook_logs(_cfg(request), recipe_id))
+
+
+async def remove_cook_log(request: web.Request) -> web.StreamResponse:
+    try:
+        log_id = int(request.match_info["id"])
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, "记录 id 必须是整数") from exc
+    service.delete_cook_log(_cfg(request), log_id)
+    return web.Response(status=204)
+
+
+async def month_calendar(request: web.Request) -> web.StreamResponse:
+    return web.json_response(
+        service.calendar(_cfg(request), request.rel_url.query.get("month", ""))
+    )
+
+
+async def get_stats(request: web.Request) -> web.StreamResponse:
+    return web.json_response(service.stats(_cfg(request)))
+
+
+async def get_features(request: web.Request) -> web.StreamResponse:
+    return web.json_response(service.features(_cfg(request)))
+
+
+async def pantry_collection(request: web.Request) -> web.StreamResponse:
+    cfg = _cfg(request)
+    _require_pantry(cfg)
+    if request.method == "POST":
+        item = service.create_pantry_item(cfg, await _json_body(request))
+        return web.json_response(item, status=201)
+    return web.json_response(service.list_pantry(cfg))
+
+
+async def pantry_item(request: web.Request) -> web.StreamResponse:
+    cfg = _cfg(request)
+    _require_pantry(cfg)
+    item_id = _int_id(request, "食材")
+    if request.method == "DELETE":
+        service.delete_pantry_item(cfg, item_id)
+        return web.Response(status=204)
+    if request.method in ("PUT", "PATCH"):
+        return web.json_response(
+            service.update_pantry_item(cfg, item_id, await _json_body(request))
+        )
+    return web.json_response(service.get_pantry_item(cfg, item_id))
+
+
+async def pantry_suggestions(request: web.Request) -> web.StreamResponse:
+    cfg = _cfg(request)
+    _require_pantry(cfg)
+    params = request.rel_url.query
+    return web.json_response(
+        service.pantry_suggestions(
+            cfg,
+            days=_query_int(params.get("days", ""), "临期天数"),
+            limit=_query_int(params.get("limit", ""), "条数", 20) or 20,
+        )
+    )
+
+
+def register(app: web.Application) -> None:
+    app.router.add_get("/health", health)
+    app.router.add_get("/api/recipes", list_recipes)
+    app.router.add_post("/api/recipes", create_recipe)
+    app.router.add_get("/api/recipes/{id}", get_recipe)
+    app.router.add_put("/api/recipes/{id}", update_recipe)
+    app.router.add_patch("/api/recipes/{id}", update_recipe)
+    app.router.add_delete("/api/recipes/{id}", delete_recipe)
+    app.router.add_post("/api/recipes/{id}/cover", upload_cover)
+    app.router.add_get("/api/recipes/{id}/cook-logs", recipe_cook_logs)
+    app.router.add_post("/api/recipes/{id}/cook-logs", recipe_cook_logs)
+    app.router.add_delete("/api/cook-logs/{id}", remove_cook_log)
+    app.router.add_get("/api/calendar", month_calendar)
+    app.router.add_get("/api/stats", get_stats)
+    app.router.add_get("/api/categories", list_categories)
+    app.router.add_get("/api/features", get_features)
+    # 食材保管：suggestions 必须先于 {id} 注册，否则会被当成 id 去解析
+    app.router.add_get("/api/pantry/suggestions", pantry_suggestions)
+    app.router.add_get("/api/pantry", pantry_collection)
+    app.router.add_post("/api/pantry", pantry_collection)
+    app.router.add_get("/api/pantry/{id}", pantry_item)
+    app.router.add_put("/api/pantry/{id}", pantry_item)
+    app.router.add_patch("/api/pantry/{id}", pantry_item)
+    app.router.add_delete("/api/pantry/{id}", pantry_item)

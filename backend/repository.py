@@ -1,0 +1,250 @@
+"""
+仓储层：只写 SQL，只回数据，不抛业务错误。
+
+COLUMNS 是可写字段白名单：service 的清洗结果、INSERT / UPDATE 都按它来，
+漏掉一个字段就会出现「能插进去但改不动」的怪事。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+COLUMNS: tuple[str, ...] = (
+    "title",
+    "category",
+    "tags",
+    "servings",
+    "prep_minutes",
+    "cook_minutes",
+    "ingredients",
+    "steps",
+    "note",
+    "image",
+    "favorite",
+)
+
+# 附带做菜次数，避免列表页 N+1 查询。
+RECIPE_SELECT = """
+SELECT r.*, (SELECT COUNT(*) FROM cook_logs l WHERE l.recipe_id = r.id) AS cook_count
+FROM recipes r
+"""
+
+
+def list_recipes(
+    conn: sqlite3.Connection,
+    q: str = "",
+    category: str = "",
+    tag: str = "",
+    favorite: bool = False,
+    cooked: str = "",
+) -> list[dict[str, Any]]:
+    """按关键词 / 分类 / 标签 / 收藏 / 是否做过筛选，最近更新的排前面。"""
+    clauses: list[str] = []
+    args: list[Any] = []
+    if q:
+        clauses.append("(r.title LIKE ? OR r.ingredients LIKE ? OR r.tags LIKE ?)")
+        args.extend([f"%{q}%"] * 3)
+    if category:
+        clauses.append("r.category = ?")
+        args.append(category)
+    if tag:
+        # tags 存 "早餐,快手"；前后补逗号，避免「鸡」命中「鸡蛋」。
+        clauses.append("(',' || r.tags || ',') LIKE ?")
+        args.append(f"%,{tag},%")
+    if favorite:
+        clauses.append("r.favorite = 1")
+    if cooked == "yes":
+        clauses.append("EXISTS (SELECT 1 FROM cook_logs l WHERE l.recipe_id = r.id)")
+    elif cooked == "no":
+        clauses.append("NOT EXISTS (SELECT 1 FROM cook_logs l WHERE l.recipe_id = r.id)")
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    rows = conn.execute(
+        f"{RECIPE_SELECT}{where} ORDER BY r.updated_at DESC, r.id DESC", args
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_recipe(conn: sqlite3.Connection, recipe_id: int) -> dict[str, Any] | None:
+    row = conn.execute(f"{RECIPE_SELECT} WHERE r.id = ?", (recipe_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def insert_recipe(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    names = ", ".join(COLUMNS + ("created_at", "updated_at"))
+    marks = ", ".join("?" for _ in range(len(COLUMNS) + 2))
+    values = [data[key] for key in COLUMNS + ("created_at", "updated_at")]
+    cur = conn.execute(
+        f"INSERT INTO recipes ({names}) VALUES ({marks})", values
+    )
+    return get_recipe(conn, int(cur.lastrowid))  # type: ignore[return-value]
+
+
+def update_recipe(
+    conn: sqlite3.Connection,
+    recipe_id: int,
+    fields: dict[str, Any],
+    updated_at: str,
+) -> dict[str, Any] | None:
+    if not fields:
+        return get_recipe(conn, recipe_id)
+    sets = ", ".join(f"{key} = ?" for key in fields)
+    conn.execute(
+        f"UPDATE recipes SET {sets}, updated_at = ? WHERE id = ?",
+        [*fields.values(), updated_at, recipe_id],
+    )
+    return get_recipe(conn, recipe_id)
+
+
+def delete_recipe(conn: sqlite3.Connection, recipe_id: int) -> bool:
+    cur = conn.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+    return cur.rowcount > 0
+
+
+def list_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT category AS name, COUNT(*) AS count FROM recipes "
+        "WHERE category <> '' GROUP BY category ORDER BY category"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def set_cover(conn: sqlite3.Connection, recipe_id: int, image: str, updated_at: str) -> None:
+    conn.execute(
+        "UPDATE recipes SET image = ?, updated_at = ? WHERE id = ?",
+        (image, updated_at, recipe_id),
+    )
+
+
+def upsert_cook_log(
+    conn: sqlite3.Connection, recipe_id: int, cooked_on: str, note: str, created_at: str
+) -> dict[str, Any]:
+    """同一天同一道菜只留一条；重复打卡就更新心得。"""
+    existing = conn.execute(
+        "SELECT * FROM cook_logs WHERE recipe_id = ? AND cooked_on = ?",
+        (recipe_id, cooked_on),
+    ).fetchone()
+    if existing:
+        # 空心得不覆盖已写的：首页「做了」是一键打卡，不该把详情页写的心得抹掉
+        if note:
+            conn.execute(
+                "UPDATE cook_logs SET note = ? WHERE id = ?", (note, existing["id"])
+            )
+        row = conn.execute(
+            "SELECT * FROM cook_logs WHERE id = ?", (existing["id"],)
+        ).fetchone()
+    else:
+        cur = conn.execute(
+            "INSERT INTO cook_logs (recipe_id, cooked_on, note, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (recipe_id, cooked_on, note, created_at),
+        )
+        row = conn.execute(
+            "SELECT * FROM cook_logs WHERE id = ?", (cur.lastrowid,)
+        ).fetchone()
+    return dict(row)  # type: ignore[arg-type]
+
+
+def list_cook_logs(conn: sqlite3.Connection, recipe_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM cook_logs WHERE recipe_id = ? ORDER BY cooked_on DESC, id DESC",
+        (recipe_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_cook_log(conn: sqlite3.Connection, log_id: int) -> bool:
+    return conn.execute("DELETE FROM cook_logs WHERE id = ?", (log_id,)).rowcount > 0
+
+
+def calendar(conn: sqlite3.Connection, start: str, end: str) -> list[dict[str, Any]]:
+    """按天聚合某月的做菜记录，前端直接拿去画日历格子。"""
+    rows = conn.execute(
+        "SELECT l.cooked_on AS date, l.note, l.id AS log_id, "
+        "r.id AS recipe_id, r.title, r.image "
+        "FROM cook_logs l JOIN recipes r ON r.id = l.recipe_id "
+        "WHERE l.cooked_on >= ? AND l.cooked_on < ? "
+        "ORDER BY l.cooked_on, l.id",
+        (start, end),
+    ).fetchall()
+    days: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        item = dict(row)
+        date = item.pop("date")
+        day = days.setdefault(date, {"date": date, "count": 0, "items": []})
+        day["count"] += 1
+        day["items"].append(item)
+    return [days[key] for key in sorted(days)]
+
+
+def stats(conn: sqlite3.Connection) -> dict[str, int]:
+    total = conn.execute("SELECT COUNT(*) AS n FROM recipes").fetchone()["n"]
+    favorites = conn.execute(
+        "SELECT COUNT(*) AS n FROM recipes WHERE favorite = 1"
+    ).fetchone()["n"]
+    cooks = conn.execute("SELECT COUNT(*) AS n FROM cook_logs").fetchone()["n"]
+    # 做过 / 没做过按「食谱道数」算（不是打卡次数），侧栏计数要的是几道菜
+    cooked = conn.execute(
+        "SELECT COUNT(DISTINCT recipe_id) AS n FROM cook_logs"
+    ).fetchone()["n"]
+    return {
+        "recipes": total,
+        "favorites": favorites,
+        "cooks": cooks,
+        "cooked": cooked,
+        "uncooked": max(total - cooked, 0),
+    }
+
+
+# ---------------------------------------------------------------- 食材保管（预留）
+
+PANTRY_COLUMNS: tuple[str, ...] = ("name", "amount", "location", "expires_on", "note")
+
+
+def list_pantry(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """按到期日升序；没记保质期的排最后。剩下的天数由 service 算。"""
+    rows = conn.execute(
+        "SELECT * FROM pantry_items ORDER BY (expires_on = ''), expires_on, id"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_pantry_item(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM pantry_items WHERE id = ?", (item_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def insert_pantry_item(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    names = ", ".join(PANTRY_COLUMNS + ("created_at", "updated_at"))
+    marks = ", ".join("?" for _ in range(len(PANTRY_COLUMNS) + 2))
+    values = [data[key] for key in PANTRY_COLUMNS + ("created_at", "updated_at")]
+    cur = conn.execute(f"INSERT INTO pantry_items ({names}) VALUES ({marks})", values)
+    return get_pantry_item(conn, int(cur.lastrowid))  # type: ignore[return-value]
+
+
+def update_pantry_item(
+    conn: sqlite3.Connection,
+    item_id: int,
+    fields: dict[str, Any],
+    updated_at: str,
+) -> dict[str, Any] | None:
+    if fields:
+        sets = ", ".join(f"{key} = ?" for key in fields)
+        conn.execute(
+            f"UPDATE pantry_items SET {sets}, updated_at = ? WHERE id = ?",
+            [*fields.values(), updated_at, item_id],
+        )
+    return get_pantry_item(conn, item_id)
+
+
+def delete_pantry_item(conn: sqlite3.Connection, item_id: int) -> bool:
+    return conn.execute("DELETE FROM pantry_items WHERE id = ?", (item_id,)).rowcount > 0
+
+
+def recipe_index(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """反查用的轻量菜谱索引：只取匹配需要的字段，不带做法长文本。"""
+    rows = conn.execute(
+        "SELECT id, title, category, image, favorite, ingredients FROM recipes "
+        "ORDER BY updated_at DESC, id DESC"
+    ).fetchall()
+    return [dict(row) for row in rows]
