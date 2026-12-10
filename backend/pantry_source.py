@@ -167,20 +167,43 @@ def _staple_index(name: str, staples: tuple[str, ...]) -> bool:
     return False
 
 
-def _stock_hit(name: str, stock_norms: list[str]) -> int | None:
-    """在库存里找这条配料，命中返回下标（用于统计临期命中）。"""
+def _fefo_key(item: dict[str, Any]) -> tuple[int, int]:
+    """批次优先级：未过期优先，其中剩余天数少的优先；没过期日的最后，过期的最末。"""
+    days = item.get("days_left")
+    if days is None:
+        return (2, 0)
+    if days >= 0:
+        return (0, days)
+    return (1, -days)
+
+
+def _stock_hit(
+    name: str, stock: list[dict[str, Any]], stock_norms: list[str]
+) -> int | None:
+    """在库存里找这条配料，命中返回下标（用于统计临期 / 过期命中）。
+
+    同一食材常有多批：新买的一盒 + 冰箱里快过期的一盒。必须按 FEFO 挑
+    「先用快过期的」，但**不能**让已过期的批次抢走命中——否则一道菜明明
+    可以用新鲜牛奶做，却被判成「含过期牛奶」，推荐结果就偏了。
+    """
     target = normalize(name)
     if not target:
         return None
-    for index, item in enumerate(stock_norms):
-        if item and item == target:
-            return index
+    exact: list[int] = []
+    loose: list[int] = []
     for index, item in enumerate(stock_norms):
         if not item:
             continue
+        if item == target:
+            exact.append(index)
+            continue
         short, long = (target, item) if len(target) <= len(item) else (item, target)
         if len(short) >= 2 and short in long:
-            return index
+            loose.append(index)
+    # 完全相等的命中优先于包含匹配，两组内部都按 FEFO 取最优批次
+    for group in (exact, loose):
+        if group:
+            return min(group, key=lambda index: _fefo_key(stock[index]))
     return None
 
 
@@ -286,7 +309,7 @@ def analyze(
             if _staple_index(name, staples):
                 staples_hit.append(line)
                 continue
-            index = _stock_hit(name, stock_norms)
+            index = _stock_hit(name, stock, stock_norms)
             if index is None:
                 missing.append(line)
                 continue
