@@ -8,6 +8,12 @@ const route = useRoute()
 const tabs = [
   { to: '/', label: '食谱', icon: 'M4 5.5h16M4 12h16M4 18.5h10' },
   {
+    // 蛋糕：烘焙
+    to: '/baking',
+    label: '烘焙',
+    icon: 'M5 20h14M6 20v-6h12v6M8 14v-4h8v4M12 3v3M9 6h6',
+  },
+  {
     // 咖啡杯
     to: '/coffee',
     label: '咖啡',
@@ -40,6 +46,7 @@ const active = computed(() => {
   const path = route.path
   if (path === '/coffee' || path.startsWith('/coffee/')) return '/coffee'
   if (path === '/cocktails' || path.startsWith('/cocktails/')) return '/cocktails'
+  if (path === '/baking' || path.startsWith('/baking/')) return '/baking'
   const name = String(route.name ?? '')
   if (name.startsWith('recipe-')) return '/'
   return path

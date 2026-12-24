@@ -252,7 +252,7 @@ function initial(item: KitchenRecipe): string {
         <RouterLink
           v-for="item in visible"
           :key="item.recipe_id"
-          :to="`/recipe/${item.recipe_id}`"
+          :to="item.is_bake ? `/baking/${item.recipe_id}` : `/recipe/${item.recipe_id}`"
           class="kitchen-card"
           :class="{ 'is-ready': item.cookable }"
         >
@@ -269,6 +269,7 @@ function initial(item: KitchenRecipe): string {
           <div class="kitchen-body">
             <h3>
               {{ item.title }}
+              <span v-if="item.is_bake" class="bake-tag">烘焙</span>
               <span v-if="item.cookable" class="ready-badge">材料齐</span>
             </h3>
             <p class="kitchen-meta">

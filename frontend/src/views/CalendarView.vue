@@ -182,7 +182,10 @@ async function removeLog(logId: number) {
       <p v-if="!selectedDay" class="muted">这天还没有记录，可以在下面补记。</p>
       <ul v-else class="day-log-list">
         <li v-for="item in selectedDay.items" :key="item.log_id">
-          <RouterLink :to="`/recipe/${item.recipe_id}`" class="day-log-link">
+          <RouterLink
+            :to="item.is_bake ? `/baking/${item.recipe_id}` : `/recipe/${item.recipe_id}`"
+            class="day-log-link"
+          >
             <img v-if="item.image" :src="assetUrl(item.image)" :alt="item.title" />
             <span v-else class="day-log-placeholder">{{ item.title.slice(0, 1) }}</span>
             <span class="day-log-text">

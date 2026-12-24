@@ -13,6 +13,14 @@ export interface Recipe {
   note: string
   image: string
   favorite: boolean
+  /** 烘焙方子：独立入口，但和食谱共用这张表，照样进能做啥 / 日历 / 贴纸墙 */
+  is_bake: boolean
+  /** 烘焙：模具 / 尺寸，如「6 寸圆模」 */
+  bake_tin: string
+  /** 烘焙：烘烤温度（℃），0 = 没填 */
+  bake_temp_c: number
+  /** 烘焙：烘烤时间（分钟），0 = 没填 */
+  bake_minutes: number
   cook_count: number
   created_at: string
   updated_at: string
@@ -43,6 +51,7 @@ export interface CalendarItem {
   title: string
   image: string
   note: string
+  is_bake: boolean
 }
 
 export interface CalendarDay {
@@ -57,12 +66,16 @@ export interface CalendarPayload {
 }
 
 export interface Stats {
+  /** 普通食谱数（不含烘焙） */
   recipes: number
+  /** 烘焙方子数 */
+  baking: number
+  /** 收藏的普通食谱数（不含烘焙） */
   favorites: number
   cooks: number
-  /** 至少做过一次的食谱道数 */
+  /** 至少做过一次的普通食谱道数（不含烘焙） */
   cooked: number
-  /** 一次都没做过的食谱道数，侧栏「没做过」用它 */
+  /** 一次都没做过的普通食谱道数，侧栏「没做过」用它（不含烘焙） */
   uncooked: number
   /** 咖啡配方数 */
   coffee: number
@@ -202,6 +215,8 @@ export interface KitchenRecipe {
   category: string
   image: string
   favorite: boolean
+  /** 烘焙方子：卡片上带个小标，点进去走 /baking/:id */
+  is_bake: boolean
   /** 计入判断的配料行数（常备调料不算在内） */
   total: number
   have: string[]

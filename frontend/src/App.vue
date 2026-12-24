@@ -28,6 +28,9 @@ const newAction = computed(() => {
   if (path === '/cocktails' || path.startsWith('/cocktails/')) {
     return { to: '/cocktails/new', label: '记一杯调酒' }
   }
+  if (path === '/baking' || path.startsWith('/baking/')) {
+    return { to: '/baking/new', label: '记一个烘焙' }
+  }
   return { to: '/recipe/new', label: '写一道新菜' }
 })
 

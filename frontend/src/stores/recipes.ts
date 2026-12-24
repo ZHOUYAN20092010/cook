@@ -19,6 +19,11 @@ export const useRecipesStore = defineStore('recipes', () => {
   const cooked = ref<'' | 'yes' | 'no'>('')
   /** 只看收藏 */
   const favorite = ref(false)
+  /**
+   * 模块口径：'no' = 只要普通食谱（首页默认），'yes' = 只要烘焙方子。
+   * 烘焙和食谱共用 recipes 表，靠这个参数把两个入口的列表分开。
+   */
+  const bake = ref<'yes' | 'no'>('no')
   const loading = ref(false)
   const error = ref('')
 
@@ -39,6 +44,7 @@ export const useRecipesStore = defineStore('recipes', () => {
       if (tag.value) params.set('tag', tag.value)
       if (cooked.value) params.set('cooked', cooked.value)
       if (favorite.value) params.set('favorite', '1')
+      params.set('bake', bake.value)
       const query = params.toString()
       recipes.value = await api.get<Recipe[]>(`/api/recipes${query ? `?${query}` : ''}`)
     } catch (err) {
@@ -50,7 +56,8 @@ export const useRecipesStore = defineStore('recipes', () => {
 
   async function fetchCategories() {
     try {
-      categories.value = await api.get<CategoryCount[]>('/api/categories')
+      // 分类跟着模块走：烘焙页的胶囊只显示烘焙里出现过的分类和数量
+      categories.value = await api.get<CategoryCount[]>(`/api/categories?bake=${bake.value}`)
     } catch {
       // 分类只是筛选增强，拉不到不影响主列表
     }
@@ -64,6 +71,7 @@ export const useRecipesStore = defineStore('recipes', () => {
     tag,
     cooked,
     favorite,
+    bake,
     loading,
     error,
     allTags,

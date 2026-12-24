@@ -22,6 +22,10 @@ COLUMNS: tuple[str, ...] = (
     "note",
     "image",
     "favorite",
+    "is_bake",
+    "bake_tin",
+    "bake_temp_c",
+    "bake_minutes",
 )
 
 # 附带做菜次数，避免列表页 N+1 查询。
@@ -38,10 +42,19 @@ def list_recipes(
     tag: str = "",
     favorite: bool = False,
     cooked: str = "",
+    bake: str = "",
 ) -> list[dict[str, Any]]:
-    """按关键词 / 分类 / 标签 / 收藏 / 是否做过筛选，最近更新的排前面。"""
+    """按关键词 / 分类 / 标签 / 收藏 / 是否做过 / 是否烘焙筛选，最近更新的排前面。
+
+    bake 是模块筛选：yes = 只要烘焙，no = 只要普通食谱，空 = 全部
+    （日历、贴纸墙、能做啥用「全部」，两个入口各自的列表各用 yes / no）。
+    """
     clauses: list[str] = []
     args: list[Any] = []
+    if bake == "yes":
+        clauses.append("r.is_bake = 1")
+    elif bake == "no":
+        clauses.append("r.is_bake = 0")
     if q:
         clauses.append("(r.title LIKE ? OR r.ingredients LIKE ? OR r.tags LIKE ?)")
         args.extend([f"%{q}%"] * 3)
@@ -101,10 +114,16 @@ def delete_recipe(conn: sqlite3.Connection, recipe_id: int) -> bool:
     return cur.rowcount > 0
 
 
-def list_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_categories(conn: sqlite3.Connection, bake: str = "") -> list[dict[str, Any]]:
+    """分类候选及数量；bake 口径和 list_recipes 一致，烘焙页只看烘焙的分类。"""
+    clause = "category <> ''"
+    if bake == "yes":
+        clause += " AND is_bake = 1"
+    elif bake == "no":
+        clause += " AND is_bake = 0"
     rows = conn.execute(
-        "SELECT category AS name, COUNT(*) AS count FROM recipes "
-        "WHERE category <> '' GROUP BY category ORDER BY category"
+        f"SELECT category AS name, COUNT(*) AS count FROM recipes "
+        f"WHERE {clause} GROUP BY category ORDER BY category"
     ).fetchall()
     return [dict(row) for row in rows]
 
@@ -161,7 +180,7 @@ def calendar(conn: sqlite3.Connection, start: str, end: str) -> list[dict[str, A
     """按天聚合某月的做菜记录，前端直接拿去画日历格子。"""
     rows = conn.execute(
         "SELECT l.cooked_on AS date, l.note, l.id AS log_id, "
-        "r.id AS recipe_id, r.title, r.image "
+        "r.id AS recipe_id, r.title, r.image, r.is_bake "
         "FROM cook_logs l JOIN recipes r ON r.id = l.recipe_id "
         "WHERE l.cooked_on >= ? AND l.cooked_on < ? "
         "ORDER BY l.cooked_on, l.id",
@@ -171,6 +190,8 @@ def calendar(conn: sqlite3.Connection, start: str, end: str) -> list[dict[str, A
     for row in rows:
         item = dict(row)
         date = item.pop("date")
+        # SQLite 存 0/1，出参统一成布尔，和详情 / 列表口径一致
+        item["is_bake"] = bool(item.get("is_bake"))
         day = days.setdefault(date, {"date": date, "count": 0, "items": []})
         day["count"] += 1
         day["items"].append(item)
@@ -178,14 +199,22 @@ def calendar(conn: sqlite3.Connection, start: str, end: str) -> list[dict[str, A
 
 
 def stats(conn: sqlite3.Connection) -> dict[str, int]:
-    total = conn.execute("SELECT COUNT(*) AS n FROM recipes").fetchone()["n"]
+    # 烘焙和食谱共用 recipes 表，但侧栏的「食谱 / 收藏 / 做过」只数非烘焙，
+    # 和两个入口各自的列表口径保持一致；烘焙单独给 baking 计数。
+    total = conn.execute(
+        "SELECT COUNT(*) AS n FROM recipes WHERE is_bake = 0"
+    ).fetchone()["n"]
+    baking = conn.execute(
+        "SELECT COUNT(*) AS n FROM recipes WHERE is_bake = 1"
+    ).fetchone()["n"]
     favorites = conn.execute(
-        "SELECT COUNT(*) AS n FROM recipes WHERE favorite = 1"
+        "SELECT COUNT(*) AS n FROM recipes WHERE favorite = 1 AND is_bake = 0"
     ).fetchone()["n"]
     cooks = conn.execute("SELECT COUNT(*) AS n FROM cook_logs").fetchone()["n"]
     # 做过 / 没做过按「食谱道数」算（不是打卡次数），侧栏计数要的是几道菜
     cooked = conn.execute(
-        "SELECT COUNT(DISTINCT recipe_id) AS n FROM cook_logs"
+        "SELECT COUNT(DISTINCT l.recipe_id) AS n FROM cook_logs l "
+        "JOIN recipes r ON r.id = l.recipe_id WHERE r.is_bake = 0"
     ).fetchone()["n"]
     coffee = conn.execute(
         "SELECT COUNT(*) AS n FROM drinks WHERE kind = 'coffee'"
@@ -195,6 +224,7 @@ def stats(conn: sqlite3.Connection) -> dict[str, int]:
     ).fetchone()["n"]
     return {
         "recipes": total,
+        "baking": baking,
         "favorites": favorites,
         "cooks": cooks,
         "cooked": cooked,
@@ -250,9 +280,12 @@ def delete_pantry_item(conn: sqlite3.Connection, item_id: int) -> bool:
 
 
 def recipe_index(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """反查用的轻量菜谱索引：只取匹配需要的字段，不带做法长文本。"""
+    """反查用的轻量菜谱索引：只取匹配需要的字段，不带做法长文本。
+
+    烘焙也在 recipes 里，所以「能做啥」天然会把蛋糕 / 面包算进来。
+    """
     rows = conn.execute(
-        "SELECT id, title, category, image, favorite, ingredients FROM recipes "
+        "SELECT id, title, category, image, favorite, ingredients, is_bake FROM recipes "
         "ORDER BY updated_at DESC, id DESC"
     ).fetchall()
     return [dict(row) for row in rows]
@@ -285,6 +318,10 @@ DRINK_FIELDS: tuple[str, ...] = (
     "note",
     "image",
     "favorite",
+    "is_bake",
+    "bake_tin",
+    "bake_temp_c",
+    "bake_minutes",
 )
 
 

@@ -4,13 +4,13 @@
   - <1100px：fixed 抽屉，由 App.vue 传 open 控制滑出，点遮罩或选完一项自动收起。
 
   三段各管一个维度，别混：
-  - 浏览 → 三个页面（食谱 / 日历 / 贴纸墙），高亮跟着当前路由走；
+  - 浏览 → 各模块入口（食谱 / 烘焙 / 咖啡 / 调酒 / 能做啥 / 日历 / 贴纸墙），高亮跟着当前路由走；
   - 状态 → 全部 / 收藏 / 做过 / 没做过，改的是 store 里的 favorite / cooked；
   - 分类 → 改 store 里的 category，计数来自 /api/categories。
 
   状态和分类只作用于食谱页：在日历页点「做过」会先跳回首页，
   否则只是 store 变了、界面不动，用户会以为侧栏坏了；
-  咖啡 / 调酒模块只看浏览列表，这两段在那边隐藏，免得显示一堆食谱的 0。
+  咖啡 / 调酒 / 烘焙模块只看浏览列表，这两段在那边隐藏，免得显示一堆食谱的 0。
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -76,6 +76,13 @@ interface NavItem {
 const navs = computed<NavItem[]>(() => [
   { to: '/', label: '食谱', icon: 'M4 5.5h16M4 12h16M4 18.5h10', count: stats.value?.recipes ?? 0 },
   {
+    // 蛋糕：烘焙（和食谱共用数据表，计数单独算）
+    to: '/baking',
+    label: '烘焙',
+    icon: 'M5 20h14M6 20v-6h12v6M8 14v-4h8v4M12 3v3M9 6h6',
+    count: stats.value?.baking ?? 0,
+  },
+  {
     // 咖啡杯
     to: '/coffee',
     label: '咖啡',
@@ -112,6 +119,7 @@ const activeNav = computed(() => {
   const path = route.path
   if (path === '/coffee' || path.startsWith('/coffee/')) return '/coffee'
   if (path === '/cocktails' || path.startsWith('/cocktails/')) return '/cocktails'
+  if (path === '/baking' || path.startsWith('/baking/')) return '/baking'
   const name = String(route.name ?? '')
   if (name.startsWith('recipe-')) return '/'
   return path
@@ -126,11 +134,17 @@ const newAction = computed(() => {
   if (path === '/cocktails' || path.startsWith('/cocktails/')) {
     return { to: '/cocktails/new', label: '记一杯调酒' }
   }
+  if (path === '/baking' || path.startsWith('/baking/')) {
+    return { to: '/baking/new', label: '记一个烘焙' }
+  }
   return { to: '/recipe/new', label: '写一道新菜' }
 })
 
 const isDrinkModule = computed(
-  () => activeNav.value === '/coffee' || activeNav.value === '/cocktails',
+  () =>
+    activeNav.value === '/coffee' ||
+    activeNav.value === '/cocktails' ||
+    activeNav.value === '/baking',
 )
 
 const tip = computed(() => {
@@ -140,6 +154,9 @@ const tip = computed(() => {
   }
   if (path === '/cocktails' || path.startsWith('/cocktails/')) {
     return '配方一行一样，例如「金酒 45ml」，出品前逐项勾掉更顺手。'
+  }
+  if (path === '/baking' || path.startsWith('/baking/')) {
+    return '填好模具、上下火温度和烘烤时间，卡片上会直接显示；烘焙也算进能做啥和日历。'
   }
   return '卡片右上角点「做了」，日历和贴纸墙都会自动留痕。'
 })

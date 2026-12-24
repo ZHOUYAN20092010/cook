@@ -66,9 +66,19 @@ const ingredients = computed(() => lines(recipe.value?.ingredients ?? ''))
 const ingredientRows = computed(() => ingredients.value.map(parseIngredient))
 const steps = computed(() => lines(recipe.value?.steps ?? ''))
 const initial = computed(() => recipe.value?.title.trim().slice(0, 1) || '食')
-const totalTime = computed(
-  () => (recipe.value?.prep_minutes ?? 0) + (recipe.value?.cook_minutes ?? 0),
-)
+const bake = computed(() => recipe.value?.is_bake === true)
+/** 烘焙和食谱是两个入口：编辑 / 删除后回到对应列表，链接也走对应路径 */
+const basePath = computed(() => (bake.value ? '/baking' : '/recipe'))
+const totalTime = computed(() => {
+  const item = recipe.value
+  if (!item) return 0
+  return item.prep_minutes + (item.is_bake ? item.bake_minutes : item.cook_minutes)
+})
+const hasBakeSpec = computed(() => {
+  const item = recipe.value
+  if (!item || !item.is_bake) return false
+  return Boolean(item.bake_tin || item.bake_temp_c || item.bake_minutes || item.prep_minutes)
+})
 
 async function loadKitchen(id: number) {
   try {
@@ -141,7 +151,7 @@ async function cookToday() {
       note: '',
     })
     await load()
-    showToast('已记下今天这一餐')
+    showToast(bake.value ? '已记下这次烘焙' : '已记下今天这一餐')
   } catch (err) {
     error.value = err instanceof Error ? err.message : '打卡失败'
   } finally {
@@ -204,7 +214,7 @@ async function remove() {
   if (!recipe.value || !window.confirm(`确定删除「${recipe.value.title}」吗？`)) return
   try {
     await api.del(`/api/recipes/${recipe.value.id}`)
-    await router.push('/')
+    await router.push(bake.value ? '/baking' : '/')
   } catch (err) {
     error.value = err instanceof Error ? err.message : '删除失败'
   }
@@ -232,8 +242,12 @@ async function remove() {
             </svg>
           </summary>
           <div class="more-pop">
-            <RouterLink :to="`/recipe/${routeId()}/edit`" class="more-item">编辑食谱</RouterLink>
-            <button type="button" class="more-item is-danger" @click="remove">删除食谱</button>
+            <RouterLink :to="`${basePath}/${routeId()}/edit`" class="more-item">
+              {{ bake ? '编辑烘焙方子' : '编辑食谱' }}
+            </RouterLink>
+            <button type="button" class="more-item is-danger" @click="remove">
+              {{ bake ? '删除烘焙方子' : '删除食谱' }}
+            </button>
           </div>
         </details>
       </div>
@@ -244,7 +258,7 @@ async function remove() {
 
     <template v-else-if="recipe">
       <section class="detail-intro">
-        <p class="page-kicker">{{ recipe.category || 'RECIPE' }}</p>
+        <p class="page-kicker">{{ recipe.category || (bake ? 'BAKING' : 'RECIPE') }}</p>
         <h1>{{ recipe.title }}</h1>
         <div class="stat-row">
           <span v-if="recipe.servings" class="stat-pill">
@@ -252,7 +266,7 @@ async function remove() {
               <circle cx="9" cy="8" r="3" />
               <path d="M3.5 20c.5-4 2.5-6 5.5-6s5 2 5.5 6M16 5a3 3 0 0 1 0 6M17 14c2.3.4 3.6 2.2 4 5" />
             </svg>
-            {{ recipe.servings }} 人份
+            {{ recipe.servings }} {{ bake ? '份' : '人份' }}
           </span>
           <span v-if="totalTime" class="stat-pill">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -260,6 +274,12 @@ async function remove() {
               <path d="M12 8v4l3 2" />
             </svg>
             {{ totalTime }} 分钟
+          </span>
+          <span v-if="bake && recipe.bake_temp_c" class="stat-pill">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3c2 4 5 6 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2.5-5" />
+            </svg>
+            {{ recipe.bake_temp_c }} ℃
           </span>
           <span v-if="recipe.cook_count" class="stat-pill">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -283,7 +303,7 @@ async function remove() {
           @click="cookToday"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4 10-10" /></svg>
-          今天做了
+          {{ bake ? '今天烤了' : '今天做了' }}
         </button>
         <button
           type="button"
@@ -302,6 +322,29 @@ async function remove() {
       <div v-if="recipe.tags.length" class="tag-row detail-tags">
         <span v-for="item in recipe.tags" :key="item" class="tag-chip">#{{ item }}</span>
       </div>
+
+      <!-- 烘焙专属参数：模具、上下火温度和烘烤时间，一眼能看到 -->
+      <section v-if="bake && hasBakeSpec" class="panel">
+        <div class="panel-head"><h2>烘烤参数</h2></div>
+        <dl class="spec-grid">
+          <div v-if="recipe.bake_tin" class="spec-item">
+            <dt>模具 / 尺寸</dt>
+            <dd>{{ recipe.bake_tin }}</dd>
+          </div>
+          <div v-if="recipe.bake_temp_c" class="spec-item">
+            <dt>上下火温度</dt>
+            <dd>{{ recipe.bake_temp_c }} ℃</dd>
+          </div>
+          <div v-if="recipe.bake_minutes" class="spec-item">
+            <dt>烘烤时间</dt>
+            <dd>{{ recipe.bake_minutes }} 分钟</dd>
+          </div>
+          <div v-if="recipe.prep_minutes" class="spec-item">
+            <dt>准备时间</dt>
+            <dd>{{ recipe.prep_minutes }} 分钟</dd>
+          </div>
+        </dl>
+      </section>
 
       <!-- 备料：能做的第一判断，放在食材清单前面 -->
       <section v-if="kitchen && kitchen.recipe.has_ingredients" class="panel kitchen-panel">
@@ -352,7 +395,7 @@ async function remove() {
 
       <section class="panel">
         <div class="panel-head">
-          <h2>食材</h2>
+          <h2>{{ bake ? '材料' : '食材' }}</h2>
           <span>{{ checkedIngredients.length }}/{{ ingredientRows.length }}</span>
         </div>
         <ul v-if="ingredientRows.length" class="ingredient-list">
@@ -369,12 +412,12 @@ async function remove() {
             <span class="ingredient-amount">{{ row.amount }}</span>
           </li>
         </ul>
-        <p v-else class="muted">还没写食材</p>
+        <p v-else class="muted">{{ bake ? '还没写材料' : '还没写食材' }}</p>
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h2>做法</h2>
+          <h2>{{ bake ? '步骤' : '做法' }}</h2>
           <span>{{ checkedSteps.length }}/{{ steps.length }}</span>
         </div>
         <ol v-if="steps.length" class="step-list">
@@ -388,7 +431,7 @@ async function remove() {
             <p class="step-text">{{ item }}</p>
           </li>
         </ol>
-        <p v-else class="muted">还没写做法</p>
+        <p v-else class="muted">{{ bake ? '还没写步骤' : '还没写做法' }}</p>
       </section>
 
       <section v-if="recipe.note" class="panel">
@@ -398,10 +441,12 @@ async function remove() {
 
       <section class="panel">
         <div class="panel-head">
-          <h2>做菜记录</h2>
+          <h2>{{ bake ? '烘烤记录' : '做菜记录' }}</h2>
           <span>{{ logs.length }} 次</span>
         </div>
-        <p v-if="!logs.length" class="muted">点上面的「今天做了」，记下第一次。</p>
+        <p v-if="!logs.length" class="muted">
+          点上面的「{{ bake ? '今天烤了' : '今天做了' }}」，记下第一次。
+        </p>
         <ul v-else class="log-list">
           <li v-for="log in logs" :key="log.id">
             <span class="log-dot"></span>

@@ -3,11 +3,12 @@
   - 分段：全部 / 收藏 / 做过 / 没做过（后端 cooked 参数支撑）
   - 分类胶囊：Foodii 的 emoji 图标横滑条
   - 卡片右上角「做了」：一键记一次做菜，底部弹 5 秒撤销条
+  - /baking 复用这一页（路由 meta.bake），列表换成 bake=yes、文案换成烘焙口径
 -->
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import CategoryIcon from '@/components/CategoryIcon.vue'
 import RecipeCard from '@/components/RecipeCard.vue'
@@ -16,9 +17,36 @@ import { useRecipesStore } from '@/stores/recipes'
 import type { CookLog, Recipe } from '@/types'
 
 const store = useRecipesStore()
+const route = useRoute()
 const router = useRouter()
-const { recipes, categories, allTags, keyword, category, tag, cooked, favorite, loading, error } =
+const { recipes, categories, allTags, keyword, category, tag, cooked, favorite, bake, loading, error } =
   storeToRefs(store)
+
+/** 烘焙模式：/baking 与首页共用这一页 */
+const bakeMode = computed(() => route.meta.bake === true)
+const copy = computed(() =>
+  bakeMode.value
+    ? {
+        title: '今天烤点什么？',
+        subtitle: (total: number) => `共 ${total} 个烘焙方子，把好味道留下来`,
+        search: '搜点心名、材料或标签',
+        luckySmall: '让食记随机翻一个方子',
+        empty: '还没有烘焙方子，先记下第一个吧',
+        noMatch: '没有找到匹配的方子',
+        emptyCta: '写第一个烘焙方子',
+        newPath: '/baking/new',
+      }
+    : {
+        title: '今天吃什么？',
+        subtitle: (total: number) => `共 ${total} 道食谱，把好味道留下来`,
+        search: '搜菜名、食材或标签',
+        luckySmall: '让食记随机翻一道菜',
+        empty: '还没有食谱，先记下第一道菜吧',
+        noMatch: '没有找到匹配的食谱',
+        emptyCta: '写第一道菜',
+        newPath: '/recipe/new',
+      },
+)
 
 const VIEW_KEY = 'cook:view-mode'
 const viewMode = ref<'grid' | 'list'>(
@@ -54,10 +82,21 @@ const hasFilters = computed(
   () => Boolean(category.value || tag.value || keyword.value.trim()) || tab.value !== 'all',
 )
 
-onMounted(() => {
-  void store.fetchCategories()
-  void store.fetchRecipes()
-})
+// 首页 ↔ 烘焙两个入口共用组件，换模式就清空筛选、切 store 的 bake 口径再拉数据
+watch(
+  bakeMode,
+  (isBake) => {
+    bake.value = isBake ? 'yes' : 'no'
+    keyword.value = ''
+    category.value = ''
+    tag.value = ''
+    cooked.value = ''
+    favorite.value = false
+    void store.fetchCategories()
+    void store.fetchRecipes()
+  },
+  { immediate: true },
+)
 
 // 统一防抖：搜索输入、点分类、切分段都只发一次请求
 watch([keyword, category, tag, cooked, favorite], () => {
@@ -96,10 +135,14 @@ function clearFilters() {
   setTab('all')
 }
 
+function detailPath(recipe: Recipe): string {
+  return recipe.is_bake ? `/baking/${recipe.id}` : `/recipe/${recipe.id}`
+}
+
 function surprise() {
   if (!recipes.value.length) return
   const pick = recipes.value[Math.floor(Math.random() * recipes.value.length)]
-  void router.push(`/recipe/${pick.id}`)
+  void router.push(detailPath(pick))
 }
 
 // ---------------------------------------------------------------------------
@@ -174,8 +217,8 @@ async function undoCook() {
   <div class="page home-page">
     <header class="home-head">
       <div>
-        <h1>今天吃什么？</h1>
-        <p class="muted">共 {{ recipes.length }} 道食谱，把好味道留下来</p>
+        <h1>{{ copy.title }}</h1>
+        <p class="muted">{{ copy.subtitle(recipes.length) }}</p>
       </div>
       <div class="home-tools">
         <button
@@ -211,7 +254,7 @@ async function undoCook() {
         <circle cx="11" cy="11" r="7" />
         <path d="m16 16 4 4" />
       </svg>
-      <input v-model="keyword" type="search" placeholder="搜菜名、食材或标签" />
+      <input v-model="keyword" type="search" :placeholder="copy.search" />
       <button
         v-if="keyword"
         type="button"
@@ -295,7 +338,7 @@ async function undoCook() {
       </span>
       <span class="lucky-text">
         <strong>选择困难？</strong>
-        <small>让食记随机翻一道菜</small>
+        <small>{{ copy.luckySmall }}</small>
       </span>
       <svg class="lucky-go" viewBox="0 0 24 24" aria-hidden="true">
         <path d="m9 5 7 7-7 7" />
@@ -319,11 +362,11 @@ async function undoCook() {
           <circle cx="12" cy="12" r="3.5" />
         </svg>
       </span>
-      <p>{{ hasFilters ? '没有找到匹配的食谱' : '还没有食谱，先记下第一道菜吧' }}</p>
+      <p>{{ hasFilters ? copy.noMatch : copy.empty }}</p>
       <button v-if="hasFilters" type="button" class="btn btn-ghost" @click="clearFilters">
         清空筛选
       </button>
-      <RouterLink v-else to="/recipe/new" class="btn btn-primary">写第一道菜</RouterLink>
+      <RouterLink v-else :to="copy.newPath" class="btn btn-primary">{{ copy.emptyCta }}</RouterLink>
     </div>
 
     <div v-else class="recipe-grid" :class="`is-${viewMode}`">

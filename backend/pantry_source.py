@@ -422,6 +422,7 @@ def analyze(
                 "category": str(recipe.get("category") or ""),
                 "image": str(recipe.get("image") or ""),
                 "favorite": bool(recipe.get("favorite")),
+                "is_bake": bool(recipe.get("is_bake")),
                 "total": total,
                 "have": have,
                 "missing": missing,

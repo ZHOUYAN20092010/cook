@@ -3,7 +3,7 @@ HTTP 控制器：解析请求 → 调 service → 返回 JSON。
 
 路由总表（文件底部 register）：
   GET    /health                  存活检查
-  GET    /api/recipes             列表（?q=&category=&tag=&favorite=1&cooked=yes|no）
+  GET    /api/recipes             列表（?q=&category=&tag=&favorite=1&cooked=yes|no&bake=yes|no）
   POST   /api/recipes             新建，201
   GET    /api/recipes/{id}        详情
   PUT/PATCH /api/recipes/{id}     部分更新
@@ -13,8 +13,8 @@ HTTP 控制器：解析请求 → 调 service → 返回 JSON。
   POST   /api/recipes/{id}/cook-logs   打卡做菜 {cooked_on, note}
   DELETE /api/cook-logs/{log_id}  删除一条做菜记录
   GET    /api/calendar?month=YYYY-MM   月度日历
-  GET    /api/stats               食谱 / 收藏 / 做菜总数（含做过与没做过的道数）
-  GET    /api/categories          分类候选（带数量）
+  GET    /api/stats               食谱 / 烘焙 / 收藏 / 做菜总数（食谱计数不含烘焙）
+  GET    /api/categories          分类候选（带数量；?bake=yes|no 按模块统计）
   GET    /api/features            功能开关快照（前端据此隐藏入口）
   --- 以下为食材保管（预留，FEATURE_PANTRY=1 才放行，否则 501） ---
   GET    /api/pantry              在库食材（含 days_left / status）
@@ -103,6 +103,7 @@ async def list_recipes(request: web.Request) -> web.StreamResponse:
             tag=params.get("tag", ""),
             favorite=params.get("favorite", "") in ("1", "true", "True"),
             cooked=params.get("cooked", ""),
+            bake=params.get("bake", ""),
         )
     )
 
@@ -131,7 +132,9 @@ async def delete_recipe(request: web.Request) -> web.StreamResponse:
 
 
 async def list_categories(request: web.Request) -> web.StreamResponse:
-    return web.json_response(service.list_categories(_cfg(request)))
+    return web.json_response(
+        service.list_categories(_cfg(request), bake=request.rel_url.query.get("bake", ""))
+    )
 
 
 async def _read_cover(request: web.Request) -> tuple[str, bytes]:

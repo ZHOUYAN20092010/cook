@@ -35,9 +35,11 @@ onMounted(async () => {
       <h1>美食贴纸墙</h1>
       <p>把喜欢的味道收进来，慢慢攒成自己的一本集邮册。</p>
       <div class="sticker-stats">
-        <div><strong>{{ stats?.recipes ?? '—' }}</strong><span>食谱</span></div>
+        <div>
+          <strong>{{ stats ? stats.recipes + stats.baking : '—' }}</strong><span>食谱</span>
+        </div>
         <div><strong>{{ stats?.cooks ?? '—' }}</strong><span>做过</span></div>
-        <div><strong>{{ stats?.favorites ?? '—' }}</strong><span>贴纸</span></div>
+        <div><strong>{{ stickers.length || '—' }}</strong><span>贴纸</span></div>
       </div>
     </section>
 
@@ -48,7 +50,7 @@ onMounted(async () => {
       <RouterLink
         v-for="(item, index) in stickers"
         :key="item.id"
-        :to="`/recipe/${item.id}`"
+        :to="item.is_bake ? `/baking/${item.id}` : `/recipe/${item.id}`"
         class="sticker-card"
         :class="`tone-${index % 4}`"
       >

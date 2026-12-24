@@ -34,12 +34,16 @@ _TEXT_FIELDS: dict[str, tuple[str, int]] = {
     "ingredients": ("食材", 4000),
     "steps": ("做法", 8000),
     "note": ("备注", 2000),
+    "bake_tin": ("模具", 60),
 }
 # 字段 → (中文名, 最小值, 最大值)
 _INT_FIELDS: dict[str, tuple[str, int, int]] = {
     "servings": ("份数", 0, 99),
     "prep_minutes": ("准备时间", 0, 1440),
     "cook_minutes": ("烹饪时间", 0, 1440),
+    # 烘焙：0 表示没填，温度上限放宽到 500℃（个别烤箱/披萨），时间最多 24 小时
+    "bake_temp_c": ("烘烤温度", 0, 500),
+    "bake_minutes": ("烘烤时间", 0, 1440),
 }
 MAX_TAGS = 10
 MAX_TAG_LEN = 24
@@ -77,19 +81,23 @@ def _clean(payload: Any, *, partial: bool = False) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ApiError(400, "请求体必须是 JSON 对象")
 
+    # 烘焙用「点心名」提示更贴切；PATCH 不带 is_bake 时沿用菜名文案
+    name_label = "点心名" if payload.get("is_bake") else "菜名"
     data: dict[str, Any] = {}
     for key, (label, limit) in _TEXT_FIELDS.items():
         if key not in payload:
             if key == "title" and not partial:
-                raise ApiError(400, "请填写菜名")
+                raise ApiError(400, f"请填写{name_label}")
             continue
         raw = payload[key]
         value = "" if raw is None else raw
         if not isinstance(value, str):
             raise ApiError(400, f"{label}必须是文本")
         value = value.strip()
-        if key == "title" and not value:
-            raise ApiError(400, "菜名不能为空")
+        if key == "title":
+            label = name_label
+            if not value:
+                raise ApiError(400, f"{name_label}不能为空")
         if len(value) > limit:
             raise ApiError(400, f"{label}不能超过 {limit} 个字")
         data[key] = value
@@ -120,14 +128,24 @@ def _clean(payload: Any, *, partial: bool = False) -> dict[str, Any]:
         else:
             raise ApiError(400, "收藏状态必须是布尔值")
 
+    if "is_bake" in payload:
+        raw = payload["is_bake"]
+        if isinstance(raw, bool):
+            data["is_bake"] = int(raw)
+        elif raw in (0, 1) and not isinstance(raw, bool):
+            data["is_bake"] = int(raw)
+        else:
+            raise ApiError(400, "烘焙标记必须是布尔值")
+
     if not partial:
         # 新建时补齐所有可选字段，否则 repository 的 INSERT 会 KeyError
         for key in _INT_FIELDS:
             data.setdefault(key, 0)
         data.setdefault("tags", "")
         data.setdefault("favorite", 0)
+        data.setdefault("is_bake", 0)
         data.setdefault("image", "")
-        for key in ("category", "ingredients", "steps", "note"):
+        for key in ("category", "ingredients", "steps", "note", "bake_tin"):
             data.setdefault(key, "")
     return data
 
@@ -140,6 +158,7 @@ def _present(row: dict[str, Any] | None) -> dict[str, Any] | None:
     raw = result.pop("tags", "")
     result["tags"] = [item for item in raw.split(",") if item]
     result["favorite"] = bool(result.get("favorite", 0))
+    result["is_bake"] = bool(result.get("is_bake", 0))
     return result
 
 
@@ -150,12 +169,20 @@ def list_recipes(
     tag: str = "",
     favorite: bool = False,
     cooked: str = "",
+    bake: str = "",
 ) -> list[dict[str, Any]]:
     q, category, tag = q.strip()[:100], category.strip()[:40], tag.strip()[:MAX_TAG_LEN]
     cooked = cooked if cooked in ("yes", "no") else ""
+    bake = bake if bake in ("yes", "no") else ""
     with db.connect(cfg.db_path) as conn:
         rows = repository.list_recipes(
-            conn, q=q, category=category, tag=tag, favorite=favorite, cooked=cooked
+            conn,
+            q=q,
+            category=category,
+            tag=tag,
+            favorite=favorite,
+            cooked=cooked,
+            bake=bake,
         )
     return [item for row in rows if (item := _present(row)) is not None]
 
@@ -198,9 +225,10 @@ def delete_recipe(cfg: Any, recipe_id: int) -> None:
         _unlink_media(cfg, row["image"])
 
 
-def list_categories(cfg: Any) -> list[dict[str, Any]]:
+def list_categories(cfg: Any, bake: str = "") -> list[dict[str, Any]]:
+    bake = bake if bake in ("yes", "no") else ""
     with db.connect(cfg.db_path) as conn:
-        return repository.list_categories(conn)
+        return repository.list_categories(conn, bake=bake)
 
 
 def _unlink_media(cfg: Any, image: str) -> None:

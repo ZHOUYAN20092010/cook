@@ -19,6 +19,31 @@ const router = createRouter({
       component: () => import('@/views/HomeView.vue'),
       meta: { title: '我的食谱' },
     },
+    /* ---- 烘焙模块：入口独立，数据仍在 recipes（meta.bake 让复用页面切到烘焙模式） ---- */
+    {
+      path: '/baking',
+      name: 'baking',
+      component: () => import('@/views/HomeView.vue'),
+      meta: { title: '烘焙', bake: true },
+    },
+    {
+      path: '/baking/new',
+      name: 'baking-new',
+      component: () => import('@/views/RecipeEditView.vue'),
+      meta: { title: '写烘焙方子', hideChrome: true, hideTab: true, bake: true },
+    },
+    {
+      path: '/baking/:id',
+      name: 'baking-detail',
+      component: () => import('@/views/RecipeDetailView.vue'),
+      meta: { title: '烘焙详情', hideChrome: true, hideTab: true, bake: true },
+    },
+    {
+      path: '/baking/:id/edit',
+      name: 'baking-edit',
+      component: () => import('@/views/RecipeEditView.vue'),
+      meta: { title: '编辑烘焙方子', hideChrome: true, hideTab: true, bake: true },
+    },
     {
       // 静态路径放前面，避免被 /recipe/:id 当成 id="new"
       path: '/recipe/new',

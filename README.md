@@ -2,7 +2,7 @@
 
 记录美食做法的小项目。技术骨架沿用屯屯鼠的四层结构，视觉仿 iOS 的食记 Foodii，交互细节借屯屯鼠（分段筛选、一键快捷 + 撤销条、悬浮新增），并且**可以直接嵌进 Home Assistant 仪表盘**。
 
-0.2.0 起和「屯屯鼠」打通：拿对方的在库食材反查哪道菜现在就能做、还差几样、这顿能顺带用掉哪些临期食材（见「联动『屯屯鼠』：能做啥」）。0.2.1 起改为**按屯屯鼠的食材字典**匹配（食材正名 > 别名 > 商品名兜底），不再只靠商品名猜。0.3.0 起新增**咖啡**与**调酒**两个独立模块（见「咖啡与调酒」），有各自的字段、列表、详情和表单。
+0.2.0 起和「屯屯鼠」打通：拿对方的在库食材反查哪道菜现在就能做、还差几样、这顿能顺带用掉哪些临期食材（见「联动『屯屯鼠』：能做啥」）。0.2.1 起改为**按屯屯鼠的食材字典**匹配（食材正名 > 别名 > 商品名兜底），不再只靠商品名猜。0.3.0 起新增**咖啡**与**调酒**两个独立模块（见「咖啡与调酒」），有各自的字段、列表、详情和表单。0.4.0 起新增**烘焙**入口（见「烘焙」）：入口独立、字段专属，但数据仍和食谱共用一张表，所以照样能进「能做啥」、日历和贴纸墙。
 
 - 前端：Vue 3 + TypeScript + Vite + Pinia
 - 后端：aiohttp + SQLite，`routes → service → repository → db` 四层
@@ -40,6 +40,7 @@ backend/.venv/Scripts/python.exe backend/app.py
 | 位置 | 说明 |
 |---|---|
 | 首页 | 两列白边「贴纸」照片墙（Foodii 风）、搜索、分类胶囊、网格/列表切换、随机翻一道菜 |
+| 烘焙 | 独立入口 `/baking`：同样照片墙与分类 / 搜索 / 快捷打卡，卡片带「温度 · 时间」角标、按钮变「烤了」，详情有烘烤参数；数据在 recipes 里，能做啥 / 日历 / 贴纸墙都包含烘焙 |
 | 咖啡 / 调酒 | 独立模块：按做法筛选、看收藏、搜索；卡片显示粉水比 / 酒精度与评分；详情看参数与步骤，表单按模块显示专属字段 |
 | 分段筛选 | 全部 / 收藏 / 做过 / 没做过，对应接口 `favorite` 与 `cooked` 参数 |
 | 卡片「做了」 | 右上角一键记一次今天做菜，底部弹 5 秒撤销条（借屯屯鼠的快捷出库） |
@@ -47,7 +48,7 @@ backend/.venv/Scripts/python.exe backend/app.py
 | 美食日历 | 按月看每天做了什么，点格子跳详情 |
 | 能做啥 | 读屯屯鼠的在库食材，分「材料齐的 / 差一两样 / 全部」，标出能用掉的临期食材与缺料；顶部是数据源连接状态 |
 | 贴纸墙 | 收藏与成就式贴纸展示 |
-| 左侧栏 | 浏览（食谱 / 咖啡 / 调酒 / 能做啥 / 日历 / 贴纸墙）、状态（全部 / 收藏 / 做过 / 没做过）、分类三段，带计数；在咖啡 / 调酒模块只显示浏览，状态和分类是食谱专用的 |
+| 左侧栏 | 浏览（食谱 / 烘焙 / 咖啡 / 调酒 / 能做啥 / 日历 / 贴纸墙）、状态（全部 / 收藏 / 做过 / 没做过）、分类三段，带计数；在烘焙 / 咖啡 / 调酒模块只显示浏览，状态和分类是食谱专用的 |
 | 右下角 + | 悬浮新增，替代顶栏按钮，拇指可达 |
 
 **左侧栏的两种形态**（照屯屯鼠的做法，只由 CSS 决定，组件不判断屏宽）：
@@ -55,7 +56,7 @@ backend/.venv/Scripts/python.exe backend/app.py
 - **≥1100px**：常驻在左侧，`sticky` 跟随滚动；顶部品牌栏、底部 tab 栏、悬浮 + 全部让位，品牌挪进侧栏，写菜走侧栏底部的「写一道新菜」。主内容列上限 980px 居中，照片墙改三列。
 - **<1100px**：变成抽屉，左上角胶囊按钮唤出，点遮罩、按 Esc、选完任意一项、换页都会自动收起。
 - 状态和分类直接读写 `stores/recipes.ts`，所以宽屏在侧栏点「做过」、窄屏在页内点分段，两边永远一致（页内分段在宽屏会自动隐藏，避免重复）。
-- 侧栏计数来自 `/api/stats`（`recipes / favorites / cooked / uncooked / coffee / cocktails`），分类计数来自 `/api/categories`；列表一变或换页就重算。
+- 侧栏计数来自 `/api/stats`（`recipes / baking / favorites / cooked / uncooked / coffee / cocktails`；`recipes / favorites / cooked / uncooked` 只数非烘焙，和首页列表同口径），分类计数来自 `/api/categories?bake=yes|no`；列表一变或换页就重算。
 - `?embed=1` 的 HA 卡片模式**不显示侧栏**——卡片本来就窄，再塞 246px 会把照片墙压没。
 
 
@@ -223,18 +224,18 @@ panel_iframe:
 | `frontend/src/api/client.ts` | 类型化 fetch，4xx 不重试，5xx 重试 3 次；ingress 下自动补前缀 |
 | `frontend/src/utils/base.ts` | `INGRESS_PREFIX` / `assetUrl()`：ingress 面板的请求与图片前缀 |
 | `frontend/src/api/pantry.ts` | 食材保管接口封装（预留，先探 `/api/features` 再显示入口） |
-| `frontend/src/stores/recipes.ts` | 列表、筛选条件（含 cooked/favorite）、分类候选 |
+| `frontend/src/stores/recipes.ts` | 列表、筛选条件（含 cooked/favorite/bake）、分类候选（分类也跟着 bake 口径走） |
 | `frontend/src/components/RecipeCard.vue` | 贴纸卡片 + 「做了」按钮（按钮在链接外，避免 a 套 button） |
 | `frontend/src/components/DrinkCard.vue` | 咖啡 / 调酒卡片：照片 + 关键参数角标 + 评分星星 |
 | `frontend/src/data/drinkOptions.ts` | 咖啡 / 调酒表单的输入建议（做法、烘焙度、基酒、杯型…），只提示不限制 |
-| `frontend/src/views/HomeView.vue` | 首页：照片墙、分段筛选、快捷打卡与撤销条 |
+| `frontend/src/views/HomeView.vue` | 首页：照片墙、分段筛选、快捷打卡与撤销条；`/baking` 也复用这一页（路由 `meta.bake` 切文案与 `bake=yes`） |
 | `frontend/src/views/DrinkListView.vue` | 咖啡 / 调酒列表共用，路由 `meta.kind` 区分；搜索 / 做法 / 收藏筛选在前端做 |
 | `frontend/src/views/DrinkDetailView.vue` | 咖啡 / 调酒详情：参数网格、配方清单、步骤勾选、收藏与编辑 |
 | `frontend/src/views/DrinkEditView.vue` | 咖啡 / 调酒新建与编辑共用，按 `meta.kind` 显示不同字段组 |
 | `frontend/src/views/CalendarView.vue` | 美食日历 |
 | `frontend/src/views/StickersView.vue` | 贴纸墙 |
-| `frontend/src/views/RecipeDetailView.vue` | 详情：食材勾选、步骤清单、收藏、打卡 |
-| `frontend/src/views/RecipeEditView.vue` | 新建/编辑同一组件，靠路径有无 id 区分 |
+| `frontend/src/views/RecipeDetailView.vue` | 详情：食材勾选、步骤清单、收藏、打卡；烘焙方子多一块「烘烤参数」，编辑 / 删除链接走 `/baking` |
+| `frontend/src/views/RecipeEditView.vue` | 新建/编辑同一组件，靠路径有无 id 区分；按 `form.is_bake` 切烘焙字段组（模具 / 温度 / 时间） |
 | `frontend/index.html` | 首屏前读取 `embed` / `theme` 参数，避免 iframe 里闪白 |
 | `scripts/dev.mjs` | 一条命令起前后端，打印局域网访问地址 |
 
@@ -243,7 +244,7 @@ panel_iframe:
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 存活检查 |
-| GET | `/api/recipes?q=&category=&tag=&favorite=1&cooked=yes\|no` | 列表，按最近更新排序 |
+| GET | `/api/recipes?q=&category=&tag=&favorite=1&cooked=yes\|no&bake=yes\|no` | 列表，按最近更新排序；`bake=yes` 只要烘焙，`bake=no` 只要普通食谱，不传返回全部（日历 / 贴纸墙 / 能做啥用全部） |
 | POST | `/api/recipes` | 新建，201 |
 | GET | `/api/recipes/{id}` | 详情，不存在 404 |
 | PUT / PATCH | `/api/recipes/{id}` | 部分更新 |
@@ -253,8 +254,8 @@ panel_iframe:
 | POST | `/api/recipes/{id}/cook-logs` | 打卡 `{cooked_on, note}`，同天同菜只留一条（空心得不覆盖旧心得） |
 | DELETE | `/api/cook-logs/{id}` | 撤销一条打卡，204 |
 | GET | `/api/calendar?month=YYYY-MM` | 月度日历 |
-| GET | `/api/stats` | 食谱 / 收藏 / 做菜总数，以及 `cooked`（做过几道）、`uncooked`（没做过几道）、`coffee`（咖啡配方数）、`cocktails`（调酒配方数） |
-| GET | `/api/categories` | 分类候选及数量 |
+| GET | `/api/stats` | 食谱 / 烘焙 / 收藏 / 做菜总数，以及 `cooked`（做过几道）、`uncooked`（没做过几道）、`baking`（烘焙方子数）、`coffee`（咖啡配方数）、`cocktails`（调酒配方数）；`recipes / favorites / cooked / uncooked` 只数非烘焙 |
+| GET | `/api/categories?bake=yes\|no` | 分类候选及数量；`bake` 口径与列表一致 |
 | GET | `/api/features` | 功能开关快照 `{pantry, pantry_expiring_days}` |
 | GET | `/api/pantry` | 在库食材，含 `days_left` / `status`（预留，默认 501） |
 | POST | `/api/pantry` | 新增食材 `{name, amount, location, expires_on, note}`，201 |
@@ -277,13 +278,17 @@ panel_iframe:
 ## 数据模型
 
 ```sql
-recipes(
-  id, title,             -- 菜名，必填
+recipes(                 -- 家常菜与烘焙共用；is_bake 区分模块
+  id, title,             -- 名称，必填
   category, tags,        -- 分类文本；标签为逗号分隔文本
   servings, prep_minutes, cook_minutes,
   ingredients, steps, note,
   image,                 -- 封面 /media/xxx
   favorite,              -- 0/1 收藏
+  is_bake,               -- 1 = 烘焙方子（老库启动时自动补列，默认 0）
+  bake_tin,              -- 烘焙：模具 / 尺寸，如「6 寸圆模」
+  bake_temp_c,           -- 烘焙：上下火温度（℃），0 = 没填
+  bake_minutes,          -- 烘焙：烘烤时间（分钟），0 = 没填
   created_at, updated_at
 )
 
@@ -460,6 +465,24 @@ curl "http://127.0.0.1:8101/api/kitchen?days=3&limit=20"
 - 做菜后**不会**自动扣屯屯鼠的库存——那要对方提供出库接口，属于下一步；
 - 不缓存图片、不代理对方的 `/media`，卡片只显示食记自己的封面；
 - 不改 `/api/pantry/*` 的行为，两个模块各管各的。
+
+## 烘焙（0.4.0 起）
+
+烘焙做成「入口独立、数据共用」：导航里有单独的「烘焙」入口（`/baking`），列表、卡片、表单和详情按烘焙字段展示；但数据仍存在 `recipes` 表（`is_bake = 1`），所以**烘焙天然参与「能做啥」的备料反查、做菜日历和贴纸墙**，不用另写一套匹配。
+
+| 位置 | 烘焙专属 |
+|---|---|
+| 字段 | `is_bake`（模块标记）、`bake_tin`（模具 / 尺寸）、`bake_temp_c`（上下火温度 ℃）、`bake_minutes`（烘烤时间，分钟） |
+| 列表 | 走 `/api/recipes?bake=yes`；照片左下角角标显示 `170℃ · 40 分钟`，副标题是「分类 · 模具 · 份数」，快捷按钮变成「烤了」 |
+| 详情 | 「烘烤参数」网格（模具 / 温度 / 时间 / 准备时间），文案换成 材料 / 步骤 / 烘烤记录 / 今天烤了，编辑与删除后回到 `/baking` |
+| 表单 | 只显示准备时间，隐藏烹饪时间；烘烤参数带常用模具与 150–180℃ 快捷选项，新建默认分类「烘焙」 |
+| 首页 | 走 `bake=no`，普通食谱列表不会混进烘焙；侧栏「食谱 / 收藏 / 做过 / 没做过」计数也只数普通食谱，烘焙单独由 `baking` 计数 |
+
+- **迁移**：老库启动时 `_MIGRATIONS` 自动补这四列，已有食谱默认 `is_bake = 0`，不用删库重建。
+- **分类口径**：`GET /api/categories?bake=yes|no` 跟列表一致，烘焙页的分类胶囊只统计烘焙里出现过的分类。
+- **状态筛选**：首页的分段（全部 / 收藏 / 做过 / 没做过）在烘焙页同样可用，`cooked` 看有没有打卡记录，和 `bake` 互不影响。
+- **互转**：`PATCH /api/recipes/{id}` 传 `{"is_bake": true}` 就能把一道菜转成烘焙方子（或反过来）；前端按返回的 `is_bake` 自动切换字段组和跳转路径。
+- **和咖啡 / 调酒的区别**：咖啡调酒既不进能做啥也不进日历，所以单独一张 `drinks` 表；烘焙要消耗屯屯鼠里的鸡蛋黄油、也要上日历和贴纸墙，所以共用 `recipes` 表、只加列。
 
 ## 咖啡与调酒（0.3.0 起）
 

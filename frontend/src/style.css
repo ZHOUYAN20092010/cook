@@ -2890,8 +2890,9 @@ html.is-embedded {
   fill: currentColor;
 }
 
-/* 卡片照片左下角的关键参数：1:15 / 92℃ / 32.5% vol */
-.drink-badge {
+/* 卡片照片左下角的关键参数：1:15 / 92℃ / 32.5% vol；烘焙卡片也复用它放 160℃ · 45 分钟 */
+.drink-badge,
+.bake-badge {
   position: absolute;
   left: 12px;
   bottom: 12px;
@@ -3054,4 +3055,31 @@ html.is-embedded {
 
 :root[data-embed='1'] .drink-head h1 {
   font-size: clamp(1.5rem, 5.6vw, 2rem);
+}
+
+
+/* ------------------------------------------------------------------ *
+ * 烘焙（0.4.0）
+ *
+ * 入口独立但和食谱共用页面与卡片，这里只补一个小标；
+ * 卡片角标、详情参数网格、表单快捷选项都复用上面的样式。
+ * ------------------------------------------------------------------ */
+
+/* 烘焙卡片左下角已经被温度 / 时间角标占了，做过次数挪到左上角，避免叠在一起 */
+.dish-photo.is-bake .dish-count {
+  top: 12px;
+  bottom: auto;
+}
+
+.bake-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-deep);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1.6;
+  vertical-align: 1px;
 }

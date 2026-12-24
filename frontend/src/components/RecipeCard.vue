@@ -18,22 +18,44 @@ const props = withDefaults(
 const emit = defineEmits<{ cook: [recipe: Recipe] }>()
 
 const initial = computed(() => props.recipe.title.trim().slice(0, 1) || '食')
-const totalTime = computed(() => props.recipe.prep_minutes + props.recipe.cook_minutes)
+const totalTime = computed(
+  () =>
+    props.recipe.prep_minutes +
+    (props.recipe.is_bake ? props.recipe.bake_minutes : props.recipe.cook_minutes),
+)
 const meta = computed(() => {
   const parts: string[] = []
   if (props.recipe.category) parts.push(props.recipe.category)
+  if (props.recipe.is_bake) {
+    // 烘焙：卡片下方放模具和份数，温度 / 时间交给照片角标
+    if (props.recipe.bake_tin) parts.push(props.recipe.bake_tin)
+    if (props.recipe.servings) parts.push(`${props.recipe.servings} 份`)
+    return parts.join(' · ')
+  }
   if (totalTime.value) parts.push(`${totalTime.value} 分钟`)
   if (props.recipe.servings) parts.push(`${props.recipe.servings} 份`)
   return parts.join(' · ')
 })
+/** 烘焙照片左下角角标：160℃ · 45 分钟（和咖啡的粉水比角标同一位置） */
+const bakeBadge = computed(() => {
+  if (!props.recipe.is_bake) return ''
+  const parts: string[] = []
+  if (props.recipe.bake_temp_c) parts.push(`${props.recipe.bake_temp_c}℃`)
+  if (props.recipe.bake_minutes) parts.push(`${props.recipe.bake_minutes} 分钟`)
+  return parts.join(' · ')
+})
+const detailPath = computed(() =>
+  props.recipe.is_bake ? `/baking/${props.recipe.id}` : `/recipe/${props.recipe.id}`,
+)
 </script>
 
 <template>
   <div class="recipe-cell" :class="[`is-${variant}`, { 'has-image': Boolean(recipe.image) }]">
-    <RouterLink :to="`/recipe/${recipe.id}`" class="recipe-card" :class="`is-${variant}`">
-      <div class="dish-photo">
+    <RouterLink :to="detailPath" class="recipe-card" :class="`is-${variant}`">
+      <div class="dish-photo" :class="{ 'is-bake': recipe.is_bake }">
         <img v-if="recipe.image" :src="assetUrl(recipe.image)" :alt="recipe.title" loading="lazy" />
         <span v-else class="dish-placeholder">{{ initial }}</span>
+        <span v-if="bakeBadge" class="bake-badge">{{ bakeBadge }}</span>
         <span v-if="recipe.cook_count" class="dish-count">做过 {{ recipe.cook_count }} 次</span>
       </div>
 
@@ -59,11 +81,11 @@ const meta = computed(() => {
       class="quick-cook"
       :class="{ 'is-done': cooking }"
       :disabled="cooking"
-      :aria-label="`记录今天做了${recipe.title}`"
+      :aria-label="`记录今天${recipe.is_bake ? '烤了' : '做了'}${recipe.title}`"
       @click="emit('cook', props.recipe)"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 13 4 4L19 7" /></svg>
-      {{ cooking ? '记录中' : '做了' }}
+      {{ cooking ? '记录中' : recipe.is_bake ? '烤了' : '做了' }}
     </button>
   </div>
 </template>

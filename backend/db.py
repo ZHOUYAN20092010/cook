@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS recipes (
     note          TEXT NOT NULL DEFAULT '',       -- 备注 / 心得
     image         TEXT NOT NULL DEFAULT '',       -- 封面：/media/xxx.jpg
     favorite      INTEGER NOT NULL DEFAULT 0,     -- 收藏，进贴纸墙
+    -- 烘焙：独立入口但和食谱共用一张表，所以照样进「能做啥」/ 做菜日历 / 贴纸墙。
+    is_bake       INTEGER NOT NULL DEFAULT 0,     -- 1 = 烘焙方子
+    bake_tin      TEXT NOT NULL DEFAULT '',       -- 模具 / 尺寸，如「6 寸圆模」
+    bake_temp_c   INTEGER NOT NULL DEFAULT 0,     -- 烘烤温度（℃），0 = 没填
+    bake_minutes  INTEGER NOT NULL DEFAULT 0,     -- 烘烤时间（分钟），0 = 没填
     created_at    TEXT NOT NULL DEFAULT '',
     updated_at    TEXT NOT NULL DEFAULT ''
 );
@@ -101,11 +106,17 @@ CREATE INDEX IF NOT EXISTS idx_drinks_updated ON drinks(updated_at);
 _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     ("recipes", "image", "TEXT NOT NULL DEFAULT ''"),
     ("recipes", "favorite", "INTEGER NOT NULL DEFAULT 0"),
+    # 0.4.0 烘焙模块：老库启动时自动补这四列，原有食谱默认 is_bake=0
+    ("recipes", "is_bake", "INTEGER NOT NULL DEFAULT 0"),
+    ("recipes", "bake_tin", "TEXT NOT NULL DEFAULT ''"),
+    ("recipes", "bake_temp_c", "INTEGER NOT NULL DEFAULT 0"),
+    ("recipes", "bake_minutes", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # 引用新列的索引必须在补列之后建，老库才不会报 "no such column"。
 _POST_MIGRATION_SQL = """
 CREATE INDEX IF NOT EXISTS idx_recipes_favorite ON recipes(favorite);
+CREATE INDEX IF NOT EXISTS idx_recipes_bake ON recipes(is_bake);
 """
 
 
