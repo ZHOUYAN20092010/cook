@@ -1,5 +1,5 @@
 /**
- * 类型化 fetch 封装（沿用「过期啦」的约定）：
+ * 类型化 fetch 封装（沿用「屯屯鼠」的约定）：
  * - 开发时留空 BASE，由 Vite 把 /api 代理到后端 8101
  * - 部署到 HA ingress 时，BASE 的请求前缀从 location 里取（见 utils/base.ts）
  * - 4xx 不重试；5xx / 网络错误最多重试 3 次

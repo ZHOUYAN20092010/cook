@@ -23,9 +23,9 @@ HTTP 控制器：解析请求 → 调 service → 返回 JSON。
   PUT/PATCH /api/pantry/{id}      部分更新
   DELETE /api/pantry/{id}         删除（吃完 / 丢弃），204
   GET    /api/pantry/suggestions?days=&limit=  临期食材反查能做的菜
-  --- 以下为联动「过期啦」（只读，不受 FEATURE_PANTRY 限制） ---
+  --- 以下为联动「屯屯鼠」（只读，不受 FEATURE_PANTRY 限制） ---
   GET    /api/kitchen?days=&limit=  能做 / 差一点 / 临期推荐，一次拿全
-  GET    /api/kitchen/status        过期啦数据源连通性
+  GET    /api/kitchen/status        屯屯鼠数据源连通性
   GET    /api/kitchen/recipe/{id}   单道菜的备料情况（详情页用）
 
 【加接口】先在 service 写业务函数，再来这里加 handler 和 register 一行。
@@ -213,11 +213,11 @@ async def pantry_suggestions(request: web.Request) -> web.StreamResponse:
     )
 
 
-# ------------------------------------------------- 联动「过期啦」（只读）
+# ------------------------------------------------- 联动「屯屯鼠」（只读）
 #
 # 这三个接口不归 FEATURE_PANTRY 管：它们读的是另一个加载项的库存，
 # 本地 pantry 开关关着也有意义（没配本地表时 source.origin = none）。
-# 连不上过期啦不会 5xx，统一回 200 + source.ok=false，页面自己降级。
+# 连不上屯屯鼠不会 5xx，统一回 200 + source.ok=false，页面自己降级。
 
 
 async def kitchen_plan(request: web.Request) -> web.StreamResponse:
@@ -273,7 +273,7 @@ def register(app: web.Application) -> None:
     app.router.add_put("/api/pantry/{id}", pantry_item)
     app.router.add_patch("/api/pantry/{id}", pantry_item)
     app.router.add_delete("/api/pantry/{id}", pantry_item)
-    # 联动过期啦：/status 与 /recipe/{id} 都写在 /api/kitchen 之后，语义上更好读
+    # 联动屯屯鼠：/status 与 /recipe/{id} 都写在 /api/kitchen 之后，语义上更好读
     app.router.add_get("/api/kitchen", kitchen_plan)
     app.router.add_get("/api/kitchen/status", kitchen_source)
     app.router.add_get("/api/kitchen/recipe/{id}", kitchen_recipe)

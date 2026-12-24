@@ -2,7 +2,7 @@
  * 一条命令起开发环境：后端 8101 + 前端 5173（零依赖，只用 Node 内置模块）。
  * 用法：node scripts/dev.mjs（或双击 dev.bat）；Ctrl+C 全停。
  *
- * 借鉴「过期啦」：dev server 是临时进程，忘了开哪个就会出现
+ * 借鉴「屯屯鼠」：dev server 是临时进程，忘了开哪个就会出现
  * 「浏览器打不开」这种看起来像网络故障的问题。单入口少一半排查。
  */
 import { spawn } from 'node:child_process'

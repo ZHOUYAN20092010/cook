@@ -1,7 +1,7 @@
 """
 数据层基础：连接管理 + 建表。
 
-沿用「过期啦」的三条约定：
+沿用「屯屯鼠」的三条约定：
 - 显式 contextmanager，不用 `with sqlite3.connect(...)`（那个不会关连接）；
 - 全局串行锁 + WAL，避免 "database is locked"；
 - 表结构只定义在这里，加字段先改 SCHEMA 再改 repository.COLUMNS。

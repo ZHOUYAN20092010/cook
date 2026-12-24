@@ -39,7 +39,7 @@ const router = createRouter({
       meta: { title: '贴纸墙', hideChrome: true },
     },
     {
-      // 联动「过期啦」：拿在库食材反查能做哪道菜
+      // 联动「屯屯鼠」：拿在库食材反查能做哪道菜
       path: '/kitchen',
       name: 'kitchen',
       component: () => import('@/views/KitchenView.vue'),

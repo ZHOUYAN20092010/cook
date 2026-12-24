@@ -19,7 +19,7 @@ const router = useRouter()
 const recipe = ref<Recipe | null>(null)
 const logs = ref<CookLog[]>([])
 /**
- * 备料情况：来自「过期啦」联动，纯锦上添花。
+ * 备料情况：来自「屯屯鼠」联动，纯锦上添花。
  * 拿不到（对方没启动 / 没配地址）就当没有这一栏，绝不影响食谱本身的展示。
  */
 const kitchen = ref<KitchenRecipePayload | null>(null)
@@ -316,7 +316,7 @@ async function remove() {
           </span>
         </div>
         <p v-if="!kitchen.source.ok" class="muted kitchen-note">
-          过期啦没连上，这一栏按食记本地食材估算，仅供参考。
+          屯屯鼠没连上，这一栏按食记本地食材估算，仅供参考。
         </p>
         <div v-if="kitchen.recipe.expiring.length" class="tag-row">
           <span

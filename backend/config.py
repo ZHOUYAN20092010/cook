@@ -1,7 +1,7 @@
 """
 配置收口：环境变量 + HA 加载项的 /data/options.json → Config。启动时校验，不合法直接退出。
 
-借鉴「过期啦」的做法：业务代码只读 Config，不直接读 os.getenv。
+借鉴「屯屯鼠」的做法：业务代码只读 Config，不直接读 os.getenv。
 读取优先级：环境变量 > /data/options.json > 代码默认值。
 
 【加配置项】Config 加字段 → load() 里读一次 → 想让用户在 HA 界面改就同步
@@ -95,10 +95,10 @@ class Config:
     feature_pantry: bool
     # 临期阈值（天），也是反查接口的默认值。
     pantry_expiring_days: int
-    # 联动「过期啦」：留空表示自动探测（HA 容器名 → 127.0.0.1:8100）。
+    # 联动「屯屯鼠」：留空表示自动探测（HA 容器名 → 127.0.0.1:8100）。
     # 填了就只试这一个地址，家里换了端口 / 反代时用得上。
     pantry_source_url: str
-    # 单次 HTTP 超时（秒）与快照缓存（秒）。缓存让过期啦不在时页面不卡。
+    # 单次 HTTP 超时（秒）与快照缓存（秒）。缓存让屯屯鼠不在时页面不卡。
     pantry_source_timeout: float
     pantry_cache_seconds: int
     # 常备调味料：菜谱里出现这些就算「有」，不计入缺料。

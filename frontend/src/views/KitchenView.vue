@@ -1,8 +1,8 @@
 <!--
-  能做啥：拿「过期啦」的在库食材，反查食记里的菜。
+  能做啥：拿「屯屯鼠」的在库食材，反查食记里的菜。
 
   这是只读联动：
-  - 数据来自过期啦的 /api/items，30~60 秒缓存一次，不碰对方数据库；
+  - 数据来自屯屯鼠的 /api/items，30~60 秒缓存一次，不碰对方数据库；
   - 连不上就降级（顶部条变灰），食谱本身的增删改查完全不受影响；
   - 常备调料（盐糖油葱姜蒜水）不算缺料，否则每道菜都「缺三样」。
 
@@ -62,10 +62,10 @@ const emptyHint = computed(() => {
 
 const sourceText = computed(() => {
   const info = source.value
-  if (!info) return '正在连接过期啦…'
-  if (info.origin === 'expiry_keeper') return `已连上过期啦 · ${info.count} 样在库`
-  if (info.origin === 'local') return `过期啦未连上，暂用食记本地食材表 · ${info.count} 样`
-  return '还没连上过期啦'
+  if (!info) return '正在连接屯屯鼠…'
+  if (info.origin === 'tuntunshu') return `已连上屯屯鼠 · ${info.count} 样在库`
+  if (info.origin === 'local') return `屯屯鼠未连上，暂用食记本地食材表 · ${info.count} 样`
+  return '还没连上屯屯鼠'
 })
 
 function briefError(text: string): string {
@@ -80,11 +80,11 @@ const sourceHint = computed(() => {
   const info = source.value
   if (!info) return ''
   if (info.ok) {
-    return `临期口径：${plan.value?.days ?? 3} 天内到期 · 数据 ${info.fetched_at.replace('T', ' ')} 取自过期啦`
+    return `临期口径：${plan.value?.days ?? 3} 天内到期 · 数据 ${info.fetched_at.replace('T', ' ')} 取自屯屯鼠`
   }
   const reason = briefError(info.error)
-  if (info.origin === 'local') return `过期啦连不上（${reason}），暂用本地食材表。`
-  return `连不上过期啦（${reason}）。确认「保质期管家」已启动，或在加载项配置里填 pantry_source_url。`
+  if (info.origin === 'local') return `屯屯鼠连不上（${reason}），暂用本地食材表。`
+  return `连不上屯屯鼠（${reason}）。确认屯屯鼠加载项已启动；若换了安装方式仍连不上，把加载项配置里的 pantry_source_url 填成屯屯鼠容器地址（如 http://addon_<仓库ID>_tuntunshu:8100）。`
 })
 
 async function load(force = false) {
@@ -114,7 +114,7 @@ function daysLabel(item: KitchenItem): string {
 }
 
 /**
- * 展示名：优先过期啦里挂的食材（鸡蛋），没有再退回商品名（鲜鸡蛋 500g）。
+ * 展示名：优先屯屯鼠里挂的食材（鸡蛋），没有再退回商品名（鲜鸡蛋 500g）。
  * 后端已经把同一食材的多批合成一条，这里跟着用同一个口径，两处不会打架。
  */
 function itemLabel(item: KitchenItem): string {
@@ -137,7 +137,7 @@ function initial(item: KitchenRecipe): string {
       <div>
         <p class="page-kicker">FRIDGE → TABLE</p>
         <h1>能做啥？</h1>
-        <p class="muted">按「过期啦」的食材归类算，先吃快过期的</p>
+        <p class="muted">按「屯屯鼠」的食材归类算，先吃快过期的</p>
       </div>
       <button
         type="button"
@@ -167,13 +167,13 @@ function initial(item: KitchenRecipe): string {
 
     <!-- 放在状态条下面而不是页尾：浮动 tab 栏会压住页尾那行小字 -->
     <p class="kitchen-foot">
-      只读联动：这里不会改动过期啦的库存，做菜也不会自动扣数。
+      只读联动：这里不会改动屯屯鼠的库存，做菜也不会自动扣数。
     </p>
 
     <!-- 没归类的在库商品只能按商品名猜，准确度会打折；提醒一句比默默变差强 -->
     <p v-if="plan?.untagged" class="kitchen-untagged">
       还有 {{ plan.untagged }} 样在库商品没归到食材，只能按商品名对菜谱。
-      去「保质期管家 → 食材」补一下会更准。
+      去「屯屯鼠 → 食材」补一下会更准。
     </p>
 
     <p v-if="error" class="flash flash-error">{{ error }}</p>

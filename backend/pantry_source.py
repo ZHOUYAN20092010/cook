@@ -1,23 +1,23 @@
 """
-「过期啦」联动：把保质期管家里的在库食材，变成食谱的备料判断。
+「屯屯鼠」联动：把屯屯鼠里的在库食材，变成食谱的备料判断。
 
 为什么走 HTTP 不读库
 --------------------
 两个 App 是两个 HA 加载项，各自一个容器、各自的数据卷，文件系统不互通；
-过期啦的 `GET /api/items?filter=active` 已经是稳定契约，读接口比猜库文件路径稳。
+屯屯鼠的 `GET /api/items?filter=active` 已经是稳定契约，读接口比猜库文件路径稳。
 
 三条硬约定
 ----------
 1. **失败绝不冒泡成 500**：拉不到就返回 ok=False + error，页面降级成「未连接」，
    食谱的增删改查完全不受影响——这是两个 App 解耦的前提。
-2. **进程内 TTL 缓存 + 并发合并**：翻一次「能做啥」不该打过期啦好几次；
-   过期啦没启动时也能立刻拿到上一次的降级结果，而不是每点一次卡 3 秒。
+2. **进程内 TTL 缓存 + 并发合并**：翻一次「能做啥」不该打屯屯鼠好几次；
+   屯屯鼠没启动时也能立刻拿到上一次的降级结果，而不是每点一次卡 3 秒。
 3. **不写对方的库**：只读。要做「做菜后自动扣库存」是下一步的事，
-   需要过期啦提供出库接口，别在这边直接改人家的 SQLite。
+   需要屯屯鼠提供出库接口，别在这边直接改人家的 SQLite。
 
 匹配口径（2026-12 起改为「食材字典优先」）
 ------------------------------------------
-过期啦新增了一张**食材表**（鸡蛋 / 白菜 / 番茄…），商品和批次上挂一个。
+屯屯鼠新增了一张**食材表**（鸡蛋 / 白菜 / 番茄…），商品和批次上挂一个。
 匹配变成三层，优先级从高到低：
 
 1. **食材正名**：批次的 `ingredient` 和配料行完全相等；
@@ -37,6 +37,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 from datetime import date
@@ -53,12 +54,22 @@ PANTRY_STATUS_EXPIRING = "expiring"
 PANTRY_STATUS_FRESH = "fresh"
 PANTRY_STATUS_UNKNOWN = "unknown"
 
-#: 过期啦默认监听的应用端口（config.yaml 里 8100/tcp）
+#: 屯屯鼠默认监听的应用端口（config.yaml 里 8100/tcp）
 DEFAULT_PORT = 8100
 
-#: 候选地址：HA 加载项同网络下按容器名找，本地开发退回 127.0.0.1。
-#: 顺序有讲究——写错了只是多试一次，比让用户去查容器名友好。
+#: 候选地址：HA 加载项同网络下按容器名 / 主机名找，本地开发退回 127.0.0.1。
+#: 仓库版加载项的完整 slug 是 <仓库ID>_tuntunshu（仓库地址末尾带 / 或 .git 都会换 ID），
+#: 这里放最常见的仓库 ID 7690fdd8，并在运行时再向 Supervisor 查一次已安装列表兜底。
 _CANDIDATE_HOSTS: tuple[str, ...] = (
+    # GitHub 仓库版：https://github.com/ZHOUYAN20092010/Guoqi + slug tuntunshu
+    "addon_7690fdd8_tuntunshu",
+    "7690fdd8-tuntunshu",
+    "7690fdd8_tuntunshu",
+    # 本地版 / slug 直接叫 tuntunshu 的情况
+    "addon_local_tuntunshu",
+    "addon_tuntunshu",
+    "tuntunshu",
+    # 兼容改名前的旧 slug，方便还没升级的实例
     "expiry_keeper_v2",
     "addon_local_expiry_keeper_v2",
     "127.0.0.1",
@@ -182,7 +193,7 @@ def _staple_index(name: str, staples: tuple[str, ...]) -> bool:
 
 
 def _aliases(raw: Any) -> list[str]:
-    """食材别名。过期啦存的是逗号分隔字符串，也兼容数组。"""
+    """食材别名。屯屯鼠存的是逗号分隔字符串，也兼容数组。"""
     if isinstance(raw, list):
         parts = [str(item or "") for item in raw]
     else:
@@ -274,7 +285,7 @@ def _stock_hit(
 
 
 def prepare_items(raw: Iterable[dict[str, Any]], expiring_days: int, today: date | None = None) -> list[dict[str, Any]]:
-    """把过期啦的批次统一成前端要的形状，并补 days_left / status。"""
+    """把屯屯鼠的批次统一成前端要的形状，并补 days_left / status。"""
     today = today or date.today()
     items: list[dict[str, Any]] = []
     for row in raw:
@@ -312,7 +323,7 @@ def prepare_items(raw: Iterable[dict[str, Any]], expiring_days: int, today: date
             {
                 "id": row.get("id"),
                 "name": name,
-                # 食材字典：过期啦那边挂在批次上的归类。没归类就是空串，
+                # 食材字典：屯屯鼠那边挂在批次上的归类。没归类就是空串，
                 # 匹配时会退回商品名，见 _stock_terms。
                 "ingredient": str(row.get("ingredient") or "").strip(),
                 "ingredient_kind": str(row.get("ingredient_kind") or "").strip(),
@@ -326,7 +337,7 @@ def prepare_items(raw: Iterable[dict[str, Any]], expiring_days: int, today: date
                 "status": status,
             }
         )
-    # 有日期的排前面，按天数升序；没日期的沉底（和过期啦自己的排序一致）
+    # 有日期的排前面，按天数升序；没日期的沉底（和屯屯鼠自己的排序一致）
     items.sort(
         key=lambda item: (
             item["days_left"] is None,
@@ -465,6 +476,53 @@ def _candidate_urls(configured: str) -> list[str]:
     return [f"http://{host}:{DEFAULT_PORT}" for host in _CANDIDATE_HOSTS]
 
 
+async def _discover_from_supervisor(timeout: float) -> list[str]:
+    """向 Supervisor 问已安装加载项，找出屯屯鼠的容器地址。
+
+    仓库版加载项的完整 slug 带仓库 ID，取决于添加仓库时 URL 的写法；
+    写死候选难免对不上，所以有 SUPERVISOR_TOKEN（config.yaml 开了 hassio_api）时
+    直接读 /addons 列表。失败静默返回空，继续用上面的静态候选。
+    """
+    token = os.getenv("SUPERVISOR_TOKEN", "").strip()
+    if not token:
+        return []
+    client_timeout = aiohttp.ClientTimeout(total=min(max(timeout, 0.5), 2.0))
+    try:
+        async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with session.get(
+                "http://supervisor/addons",
+                headers={"Authorization": f"Bearer {token}"},
+            ) as response:
+                if response.status != 200:
+                    return []
+                payload = await response.json(content_type=None)
+    except Exception:  # noqa: BLE001
+        return []
+
+    addons = payload.get("data", {}).get("addons") if isinstance(payload, dict) else None
+    if not isinstance(addons, list):
+        return []
+    urls: list[str] = []
+    for addon in addons:
+        if not isinstance(addon, dict):
+            continue
+        slug = str(addon.get("slug") or "").strip()
+        name = str(addon.get("name") or "")
+        if not slug:
+            continue
+        if "tuntunshu" not in slug.lower() and "屯屯鼠" not in name:
+            continue
+        hosts = [f"addon_{slug}", slug, slug.replace("_", "-")]
+        ip = str(addon.get("ip_address") or addon.get("ip") or "").strip()
+        if ip and ip not in ("0.0.0.0", "::"):
+            hosts.append(ip)
+        for host in hosts:
+            url = f"http://{host}:{DEFAULT_PORT}"
+            if url not in urls:
+                urls.append(url)
+    return urls
+
+
 async def _probe(
     urls: list[str], timeout: float
 ) -> tuple[str, list[dict[str, Any]], list[str]]:
@@ -538,7 +596,7 @@ async def snapshot(cfg: Any, *, force: bool = False) -> dict[str, Any]:
             payload["cached"] = True
             return payload
 
-    # 并发合并：同时来十个请求，只有一个真去连过期啦
+    # 并发合并：同时来十个请求，只有一个真去连屯屯鼠
     async with _LOCK:
         if not force:
             hit = _CACHE.get(bucket)
@@ -550,6 +608,10 @@ async def snapshot(cfg: Any, *, force: bool = False) -> dict[str, Any]:
         global _RESOLVED
 
         urls = _candidate_urls(configured)
+        if not configured:
+            for url in await _discover_from_supervisor(cfg.pantry_source_timeout):
+                if url not in urls:
+                    urls.append(url)
         # 上次成功的地址放最前面：常见情况是「一直用同一个」，省掉无谓猜测
         if _RESOLVED and _RESOLVED in urls:
             urls = [_RESOLVED] + [url for url in urls if url != _RESOLVED]
@@ -585,5 +647,5 @@ async def snapshot(cfg: Any, *, force: bool = False) -> dict[str, Any]:
 
 
 def invalidate() -> None:
-    """清缓存。调试用：改完过期啦数据不想等 TTL 就调它。"""
+    """清缓存。调试用：改完屯屯鼠数据不想等 TTL 就调它。"""
     _CACHE.clear()

@@ -1,7 +1,7 @@
 """
 业务层：输入校验、标签口径、404 判断、时间汇总。
 
-约定（和「过期啦」一致）：
+约定（和「屯屯鼠」一致）：
 - 控制器不写业务，业务层不碰 HTTP；
 - 不信任客户端，所有写入都过 _clean()；
 - 时间只从 now_str() 取，别在各处写 datetime.now()。
@@ -496,11 +496,11 @@ def pantry_suggestions(cfg: Any, days: Any = None, limit: int = 20) -> dict[str,
     }
 
 
-# ------------------------------------------------- 联动「过期啦」：能做啥
+# ------------------------------------------------- 联动「屯屯鼠」：能做啥
 #
 # 和上面的本地 pantry 不是一回事：
 # - 本地 pantry 是食记自己维护的一张表（FEATURE_PANTRY 开关）；
-# - 这里读的是「过期啦」加载项的在库清单，只读、带缓存、连不上就降级。
+# - 这里读的是「屯屯鼠」加载项的在库清单，只读、带缓存、连不上就降级。
 # 两条路最终归一成同一种 item 形状，匹配算法只认形状、不认来源。
 
 
@@ -516,7 +516,7 @@ def _horizon(cfg: Any, days: Any) -> int:
 
 
 def _local_stock(cfg: Any, today: date) -> list[dict[str, Any]]:
-    """过期啦连不上时退回本地表；模块没启用就是空列表，页面显示「未连接」。"""
+    """屯屯鼠连不上时退回本地表；模块没启用就是空列表，页面显示「未连接」。"""
     if not cfg.feature_pantry:
         return []
     with db.connect(cfg.db_path) as conn:
@@ -549,12 +549,12 @@ async def _stock_snapshot(
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """取库存，返回 (条目, 数据源快照, 来源标记)。
 
-    来源标记给前端区分文案：过期啦 / 本地表 / 都没有。
+    来源标记给前端区分文案：屯屯鼠 / 本地表 / 都没有。
     refresh=True 时无视 TTL（页面上的刷新按钮用它）。
     """
     snap = await pantry_source.snapshot(cfg, force=refresh)
     if snap["ok"]:
-        return snap["items"], snap, "expiry_keeper"
+        return snap["items"], snap, "tuntunshu"
     local = _local_stock(cfg, today)
     return local, snap, "local" if local else "none"
 
@@ -575,7 +575,7 @@ def _source_payload(snap: dict[str, Any], origin: str) -> dict[str, Any]:
 async def kitchen_source(cfg: Any) -> dict[str, Any]:
     """数据源连通性：只探一次，给页面顶部那条状态用。"""
     snap = await pantry_source.snapshot(cfg)
-    payload = _source_payload(snap, "expiry_keeper" if snap["ok"] else "none")
+    payload = _source_payload(snap, "tuntunshu" if snap["ok"] else "none")
     payload["expiring_days"] = cfg.pantry_expiring_days
     return payload
 
@@ -585,7 +585,7 @@ async def kitchen_plan(
 ) -> dict[str, Any]:
     """全量分析：哪些菜现在就能做、哪些只差一两样、哪些能用掉临期食材。
 
-    每次请求都拿缓存快照，不会把过期啦当数据库打；缓存过期或 refresh=True 才真去连。
+    每次请求都拿缓存快照，不会把屯屯鼠当数据库打；缓存过期或 refresh=True 才真去连。
     """
     horizon = _horizon(cfg, days)
     if isinstance(limit, bool) or not isinstance(limit, int):
@@ -623,7 +623,7 @@ async def kitchen_plan(
     # 本地表本来就没有这个维度，不算「未归类」，不然每次降级都提示一堆。
     untagged = (
         sum(1 for item in stock if not item.get("ingredient"))
-        if origin == "expiry_keeper"
+        if origin == "tuntunshu"
         else 0
     )
     return {
