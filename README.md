@@ -66,12 +66,11 @@ backend/.venv/Scripts/python.exe backend/app.py
 ### 1. 打包
 
 ```bash
-cd frontend && npm run build     # 必须先出 dist，打包脚本会检查
-cd .. && bash scripts/pack-addon.sh
+bash scripts/pack-addon.sh
 ```
 
-脚本生成 `.build/addon`，只含 `config.yaml`、`Dockerfile`、`.dockerignore`、`backend/`（去掉 `.venv` 和 `data`）、`frontend/dist`。
-镜像是 **HA 上从源码构建**的，本机不需要装 Docker。
+脚本生成 `.build/addon`，只含 `config.yaml`、`Dockerfile`、`.dockerignore`、`backend/`（去掉 `.venv` 和 `data`）、`frontend/`（源码 + lock，不含 `node_modules` / `dist`）。
+镜像是 **HA 上从源码构建**的，本机不需要装 Docker，也不需要先 `npm run build`：`Dockerfile` 先起一个 `node:22-alpine` 阶段在容器里 `npm ci && npm run build` 产出静态页，再拷进 `python:3.13-slim` 运行时镜像。
 
 ### 2. 放进 HA 的 `/addons`
 
@@ -128,7 +127,7 @@ token 每次重启加载项都会变，所以全部是运行时从请求里取�
 ### 7. 升级
 
 改 `config.yaml` 的 `version`（不改版本号 HA 不认新构建）→ 重新打包 → 覆盖 `/addons/cook_recipes` → **重启 Supervisor**（`ha supervisor restart`）→ 加载项页「检查更新」→ 更新。
-只改前端也要走这一遍，因为静态文件是打进镜像的。
+只改前端也要走这一遍，因为前端在镜像构建阶段打包进 `/app/static`（改完源码直接重新打包即可，不用在本机 `npm run build`）。
 
 ### 8. 端口与 DDNSTO
 
@@ -141,7 +140,7 @@ token 每次重启加载项都会变，所以全部是运行时从请求里取�
 | 现象 | 原因 |
 |---|---|
 | 商店里没有「食记」 | 没点「检查更新」；或目录多套了一层（`/addons/x/x/config.yaml`） |
-| 构建卡在拉镜像 | HA 连不上 Docker Hub，`Dockerfile` 已用 DaoCloud；换源改 `config.yaml` 的 `build.args.BUILD_FROM` |
+| 构建卡在拉镜像 | HA 连不上 Docker Hub，`Dockerfile` 已用 DaoCloud；换源改 `config.yaml` 的 `build.args.BUILD_FROM` / `BUILD_NODE`（前端构建走 npmmirror，卡在 `npm ci` 多半是网络） |
 | 502 Bad Gateway | `ingress_port` 与实际监听端口不一致 |
 | 侧栏打开白屏 | 检查上面第 5 节的五处；用 `:8101` 直连对照一下 |
 | 状态反复重启 | 看日志最后几行，多半是 `/data` 权限或 SQLite 打不开 |
@@ -211,7 +210,7 @@ panel_iframe:
 | 路径 | 作用 |
 |---|---|
 | `config.yaml` | HA 加载项清单：端口 8101、ingress、可选参数（食材保管开关等） |
-| `Dockerfile` | 加载项镜像：python:3.13-slim + 前端产物，基础镜像走 DaoCloud 加速 |
+| `Dockerfile` | 加载项镜像：`node:22-alpine` 阶段现打前端 → `python:3.13-slim` 运行时，基础镜像走 DaoCloud 加速、npm 走 npmmirror |
 | `scripts/pack-addon.sh` | 打一个干净的加载项目录，直接丢进 HA 的 `/addons` |
 | `backend/app.py` | 进程入口：JSON 日志、ingress 前缀剥离与 `<base>` 注入、iframe/错误/日志/CORS 中间件、静态托管 |
 | `backend/config.py` | 配置收口：环境变量 > `/data/options.json` > 默认值；端口、库路径、CORS、功能开关 |

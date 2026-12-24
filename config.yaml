@@ -1,5 +1,5 @@
 name: 食记 · 我的食谱
-version: "0.2.2"
+version: "0.2.3"
 slug: cook_recipes
 description: 记录家常菜做法（Vue 3 + aiohttp + SQLite），可在侧栏直接打开
 arch:
@@ -35,7 +35,9 @@ schema:
 
 build:
   args:
+    # 两个基础镜像都能换源：Python 跑后端，Node 在构建阶段打前端
     BUILD_FROM: docker.m.daocloud.io/library/python:3.13-slim
+    BUILD_NODE: docker.m.daocloud.io/library/node:22-alpine
 
 # 走 ingress：页面直接嵌在 HA 里打开，出现在左侧栏，不占额外域名和端口。
 # 前端为此做了四件事（缺一个就白屏）：vite base './'、<base href> 由后端按
