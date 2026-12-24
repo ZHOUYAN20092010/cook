@@ -45,6 +45,56 @@ const router = createRouter({
       component: () => import('@/views/KitchenView.vue'),
       meta: { title: '能做啥', hideChrome: true },
     },
+    /* ---- 咖啡模块：列表 / 新建 / 详情 / 编辑（静态子路径放在 :id 前） ---- */
+    {
+      path: '/coffee',
+      name: 'coffee',
+      component: () => import('@/views/DrinkListView.vue'),
+      meta: { title: '咖啡', kind: 'coffee' },
+    },
+    {
+      path: '/coffee/new',
+      name: 'coffee-new',
+      component: () => import('@/views/DrinkEditView.vue'),
+      meta: { title: '写咖啡配方', hideChrome: true, hideTab: true, kind: 'coffee' },
+    },
+    {
+      path: '/coffee/:id',
+      name: 'coffee-detail',
+      component: () => import('@/views/DrinkDetailView.vue'),
+      meta: { title: '咖啡配方', hideChrome: true, hideTab: true, kind: 'coffee' },
+    },
+    {
+      path: '/coffee/:id/edit',
+      name: 'coffee-edit',
+      component: () => import('@/views/DrinkEditView.vue'),
+      meta: { title: '编辑咖啡配方', hideChrome: true, hideTab: true, kind: 'coffee' },
+    },
+    /* ---- 调酒模块 ---- */
+    {
+      path: '/cocktails',
+      name: 'cocktails',
+      component: () => import('@/views/DrinkListView.vue'),
+      meta: { title: '调酒', kind: 'cocktail' },
+    },
+    {
+      path: '/cocktails/new',
+      name: 'cocktails-new',
+      component: () => import('@/views/DrinkEditView.vue'),
+      meta: { title: '记调酒配方', hideChrome: true, hideTab: true, kind: 'cocktail' },
+    },
+    {
+      path: '/cocktails/:id',
+      name: 'cocktails-detail',
+      component: () => import('@/views/DrinkDetailView.vue'),
+      meta: { title: '调酒配方', hideChrome: true, hideTab: true, kind: 'cocktail' },
+    },
+    {
+      path: '/cocktails/:id/edit',
+      name: 'cocktails-edit',
+      component: () => import('@/views/DrinkEditView.vue'),
+      meta: { title: '编辑调酒配方', hideChrome: true, hideTab: true, kind: 'cocktail' },
+    },
     {
       path: '/recipe/:id',
       name: 'recipe-detail',

@@ -187,12 +187,20 @@ def stats(conn: sqlite3.Connection) -> dict[str, int]:
     cooked = conn.execute(
         "SELECT COUNT(DISTINCT recipe_id) AS n FROM cook_logs"
     ).fetchone()["n"]
+    coffee = conn.execute(
+        "SELECT COUNT(*) AS n FROM drinks WHERE kind = 'coffee'"
+    ).fetchone()["n"]
+    cocktails = conn.execute(
+        "SELECT COUNT(*) AS n FROM drinks WHERE kind = 'cocktail'"
+    ).fetchone()["n"]
     return {
         "recipes": total,
         "favorites": favorites,
         "cooks": cooks,
         "cooked": cooked,
         "uncooked": max(total - cooked, 0),
+        "coffee": coffee,
+        "cocktails": cocktails,
     }
 
 
@@ -248,3 +256,110 @@ def recipe_index(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         "ORDER BY updated_at DESC, id DESC"
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+# ---------------------------------------------------------------- 咖啡 / 调酒
+#
+# 和 recipes 分开一张表：字段语义不同（粉水比 / 杯型 / 酒精度），硬塞进食谱
+# 会让两边都别扭。kind 只是模块标记，真正的列都在下面，空值互不影响。
+
+DRINK_FIELDS: tuple[str, ...] = (
+    "title",
+    "method",
+    "beans",
+    "roast",
+    "grind",
+    "dose_g",
+    "water_g",
+    "temp_c",
+    "brew_seconds",
+    "base",
+    "ingredients",
+    "glass",
+    "ice",
+    "garnish",
+    "abv",
+    "tags",
+    "rating",
+    "steps",
+    "note",
+    "image",
+    "favorite",
+)
+
+
+def list_drinks(
+    conn: sqlite3.Connection,
+    kind: str = "",
+    q: str = "",
+    method: str = "",
+    tag: str = "",
+    favorite: bool = False,
+) -> list[dict[str, Any]]:
+    """按类型 / 关键词 / 做法 / 标签 / 收藏筛选，最近更新的排前面。"""
+    clauses: list[str] = []
+    args: list[Any] = []
+    if kind:
+        clauses.append("kind = ?")
+        args.append(kind)
+    if q:
+        clauses.append(
+            "(title LIKE ? OR method LIKE ? OR beans LIKE ? OR base LIKE ? "
+            "OR ingredients LIKE ? OR tags LIKE ?)"
+        )
+        args.extend([f"%{q}%"] * 6)
+    if method:
+        clauses.append("method = ?")
+        args.append(method)
+    if tag:
+        clauses.append("(',' || tags || ',') LIKE ?")
+        args.append(f"%,{tag},%")
+    if favorite:
+        clauses.append("favorite = 1")
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    rows = conn.execute(
+        f"SELECT * FROM drinks{where} ORDER BY updated_at DESC, id DESC", args
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_drink(conn: sqlite3.Connection, drink_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM drinks WHERE id = ?", (drink_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def insert_drink(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    names = ", ".join(("kind",) + DRINK_FIELDS + ("created_at", "updated_at"))
+    marks = ", ".join("?" for _ in range(len(DRINK_FIELDS) + 3))
+    values = [data["kind"]] + [data[key] for key in DRINK_FIELDS]
+    values += [data["created_at"], data["updated_at"]]
+    cur = conn.execute(f"INSERT INTO drinks ({names}) VALUES ({marks})", values)
+    return get_drink(conn, int(cur.lastrowid))  # type: ignore[return-value]
+
+
+def update_drink(
+    conn: sqlite3.Connection,
+    drink_id: int,
+    fields: dict[str, Any],
+    updated_at: str,
+) -> dict[str, Any] | None:
+    if fields:
+        sets = ", ".join(f"{key} = ?" for key in fields)
+        conn.execute(
+            f"UPDATE drinks SET {sets}, updated_at = ? WHERE id = ?",
+            [*fields.values(), updated_at, drink_id],
+        )
+    return get_drink(conn, drink_id)
+
+
+def delete_drink(conn: sqlite3.Connection, drink_id: int) -> bool:
+    return conn.execute("DELETE FROM drinks WHERE id = ?", (drink_id,)).rowcount > 0
+
+
+def set_drink_cover(
+    conn: sqlite3.Connection, drink_id: int, image: str, updated_at: str
+) -> None:
+    conn.execute(
+        "UPDATE drinks SET image = ?, updated_at = ? WHERE id = ?",
+        (image, updated_at, drink_id),
+    )

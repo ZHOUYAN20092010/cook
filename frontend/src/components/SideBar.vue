@@ -9,7 +9,8 @@
   - 分类 → 改 store 里的 category，计数来自 /api/categories。
 
   状态和分类只作用于食谱页：在日历页点「做过」会先跳回首页，
-  否则只是 store 变了、界面不动，用户会以为侧栏坏了。
+  否则只是 store 变了、界面不动，用户会以为侧栏坏了；
+  咖啡 / 调酒模块只看浏览列表，这两段在那边隐藏，免得显示一堆食谱的 0。
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -60,11 +61,34 @@ onUnmounted(() => {
   if (refreshTimer) clearTimeout(refreshTimer)
 })
 
-// 列表变了就推迟一点再算，避免连续筛选时连发几次请求
+// 列表变了、或者换了页面（比如新建完回到列表）都推迟一点重算，
+// 避免连续筛选时连发几次请求；咖啡 / 调酒的计数也能及时更新
 watch(() => store.recipes, scheduleRefresh)
+watch(() => route.fullPath, scheduleRefresh)
 
-const navs = [
-  { to: '/', label: '食谱', icon: 'M4 5.5h16M4 12h16M4 18.5h10' },
+interface NavItem {
+  to: string
+  label: string
+  icon: string
+  count?: number
+}
+
+const navs = computed<NavItem[]>(() => [
+  { to: '/', label: '食谱', icon: 'M4 5.5h16M4 12h16M4 18.5h10', count: stats.value?.recipes ?? 0 },
+  {
+    // 咖啡杯
+    to: '/coffee',
+    label: '咖啡',
+    icon: 'M5 8h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 9h2a2.5 2.5 0 0 1 0 5h-2M8 3v2M12 3v2',
+    count: stats.value?.coffee ?? 0,
+  },
+  {
+    // 马天尼杯
+    to: '/cocktails',
+    label: '调酒',
+    icon: 'M5 4h14l-7 9zM12 13v7M8 20h8M7 7h10',
+    count: stats.value?.cocktails ?? 0,
+  },
   {
     // 叉勺：能做啥（联动屯屯鼠的在库食材）
     to: '/kitchen',
@@ -81,13 +105,43 @@ const navs = [
     label: '贴纸墙',
     icon: 'M12 3.5l2.4 5 5.6.8-4 4 .9 5.7-4.9-2.7-4.9 2.7.9-5.7-4-4 5.6-.8z',
   },
-]
+])
 
-/** 当前所在页；详情和表单页都算在「食谱」下 */
+/** 当前所在页；食谱 / 咖啡 / 调酒的详情和表单页都归到对应列表 */
 const activeNav = computed(() => {
+  const path = route.path
+  if (path === '/coffee' || path.startsWith('/coffee/')) return '/coffee'
+  if (path === '/cocktails' || path.startsWith('/cocktails/')) return '/cocktails'
   const name = String(route.name ?? '')
   if (name.startsWith('recipe-')) return '/'
-  return route.path
+  return path
+})
+
+/** 侧栏底部的新建入口：跟着当前模块走，写咖啡 / 记调酒 / 写菜 */
+const newAction = computed(() => {
+  const path = route.path
+  if (path === '/coffee' || path.startsWith('/coffee/')) {
+    return { to: '/coffee/new', label: '写一杯咖啡' }
+  }
+  if (path === '/cocktails' || path.startsWith('/cocktails/')) {
+    return { to: '/cocktails/new', label: '记一杯调酒' }
+  }
+  return { to: '/recipe/new', label: '写一道新菜' }
+})
+
+const isDrinkModule = computed(
+  () => activeNav.value === '/coffee' || activeNav.value === '/cocktails',
+)
+
+const tip = computed(() => {
+  const path = route.path
+  if (path === '/coffee' || path.startsWith('/coffee/')) {
+    return '填了粉量和水量，粉水比会自动算好；评分点星星就行。'
+  }
+  if (path === '/cocktails' || path.startsWith('/cocktails/')) {
+    return '配方一行一样，例如「金酒 45ml」，出品前逐项勾掉更顺手。'
+  }
+  return '卡片右上角点「做了」，日历和贴纸墙都会自动留痕。'
 })
 
 type StatusKey = 'all' | 'favorite' | 'cooked' | 'never'
@@ -147,59 +201,61 @@ async function pickCategory(name: string) {
             <path :d="item.icon" />
           </svg>
           <span class="side-name">{{ item.label }}</span>
-          <span v-if="item.to === '/'" class="side-count">{{ stats?.recipes ?? 0 }}</span>
+          <span v-if="item.count !== undefined" class="side-count">{{ item.count }}</span>
         </RouterLink>
       </nav>
 
-      <p class="side-section">状态</p>
-      <nav class="side-nav">
-        <button
-          v-for="item in statuses"
-          :key="item.key"
-          type="button"
-          class="side-item"
-          :class="{ 'is-active': activeStatus === item.key }"
-          :aria-pressed="activeStatus === item.key"
-          @click="pickStatus(item.key)"
-        >
-          <span class="side-name">{{ item.label }}</span>
-          <span class="side-count">{{ item.count }}</span>
-        </button>
-      </nav>
+      <template v-if="!isDrinkModule">
+        <p class="side-section">状态</p>
+        <nav class="side-nav">
+          <button
+            v-for="item in statuses"
+            :key="item.key"
+            type="button"
+            class="side-item"
+            :class="{ 'is-active': activeStatus === item.key }"
+            :aria-pressed="activeStatus === item.key"
+            @click="pickStatus(item.key)"
+          >
+            <span class="side-name">{{ item.label }}</span>
+            <span class="side-count">{{ item.count }}</span>
+          </button>
+        </nav>
 
-      <p class="side-section">分类</p>
-      <nav class="side-nav">
-        <button
-          type="button"
-          class="side-item"
-          :class="{ 'is-active': !category }"
-          @click="pickCategory('')"
-        >
-          <span class="side-name">全部分类</span>
-          <span class="side-count">{{ stats?.recipes ?? 0 }}</span>
-        </button>
-        <button
-          v-for="item in categories"
-          :key="item.name"
-          type="button"
-          class="side-item"
-          :class="{ 'is-active': category === item.name }"
-          @click="pickCategory(item.name)"
-        >
-          <span class="side-name">{{ item.name }}</span>
-          <span class="side-count">{{ item.count }}</span>
-        </button>
-        <p v-if="!categories.length" class="side-empty">还没有分类，写菜时填一个就有了。</p>
-      </nav>
+        <p class="side-section">分类</p>
+        <nav class="side-nav">
+          <button
+            type="button"
+            class="side-item"
+            :class="{ 'is-active': !category }"
+            @click="pickCategory('')"
+          >
+            <span class="side-name">全部分类</span>
+            <span class="side-count">{{ stats?.recipes ?? 0 }}</span>
+          </button>
+          <button
+            v-for="item in categories"
+            :key="item.name"
+            type="button"
+            class="side-item"
+            :class="{ 'is-active': category === item.name }"
+            @click="pickCategory(item.name)"
+          >
+            <span class="side-name">{{ item.name }}</span>
+            <span class="side-count">{{ item.count }}</span>
+          </button>
+          <p v-if="!categories.length" class="side-empty">还没有分类，写菜时填一个就有了。</p>
+        </nav>
+      </template>
     </div>
 
     <!-- 底部固定：新建入口 + 小提示。flex:0 0 auto 不能省，否则列表一长它会被压扁 -->
     <div class="side-bottom">
-      <RouterLink to="/recipe/new" class="side-new-btn" @click="emit('close')">
+      <RouterLink :to="newAction.to" class="side-new-btn" @click="emit('close')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        写一道新菜
+        {{ newAction.label }}
       </RouterLink>
-      <p class="side-tip">卡片右上角点「做了」，日历和贴纸墙都会自动留痕。</p>
+      <p class="side-tip">{{ tip }}</p>
     </div>
   </aside>
 </template>

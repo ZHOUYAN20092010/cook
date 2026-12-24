@@ -2834,3 +2834,224 @@ body:has(.undo-bar) .fab {
 html.is-embedded {
   --safe-top: 0px;
 }
+
+
+/* ------------------------------------------------------------------ *
+ * 咖啡 / 调酒（0.3.0）
+ *
+ * 列表沿用照片墙的卡片骨架（.recipe-cell / .dish-photo），
+ * 只补三样东西：页头、关键参数角标、评分星星。
+ * 详情里的参数用 .spec-grid，表单里的评分用 .rating-row。
+ * ------------------------------------------------------------------ */
+
+.drink-list-page {
+  gap: 16px;
+}
+
+.drink-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
+}
+
+.drink-head h1 {
+  margin: 4px 0 0;
+  font-size: clamp(1.75rem, 6vw, 2.35rem);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+}
+
+.drink-head .muted {
+  margin-top: 6px;
+}
+
+.drink-new-btn {
+  flex: none;
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 0.8125rem;
+}
+
+.drink-new-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.3;
+}
+
+.drink-fav-chip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.drink-fav-chip.is-active svg {
+  fill: currentColor;
+}
+
+/* 卡片照片左下角的关键参数：1:15 / 92℃ / 32.5% vol */
+.drink-badge {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(18, 14, 8, 0.42);
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.drink-stars {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  margin-top: 5px;
+  color: var(--accent);
+}
+
+.recipe-card.is-list .drink-stars {
+  justify-content: flex-start;
+}
+
+.drink-stars svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+}
+
+.drink-stars svg.is-off {
+  color: var(--separator);
+}
+
+/* 没有封面时的占位色：咖啡走暖棕，调酒走珊瑚红，和食物页的奶油黄区分开 */
+.drink-cell.is-coffee .dish-placeholder,
+.drink-page.is-coffee .detail-placeholder {
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.45), transparent 45%),
+    linear-gradient(145deg, #d9b08c, #8a5a3b);
+}
+
+.drink-cell.is-cocktail .dish-placeholder,
+.drink-page.is-cocktail .detail-placeholder {
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.4), transparent 45%),
+    linear-gradient(145deg, #ffb199, #c94b6a);
+}
+
+/* 详情：参数网格 */
+.spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.spec-item {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 12px 13px;
+  border-radius: 16px;
+  background: var(--fill);
+}
+
+.spec-item dt {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.spec-item dd {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.drink-rating-pill svg {
+  fill: currentColor;
+}
+
+/* 表单：快捷选项、粉水比提示、评分星星 */
+.form-chip-row {
+  margin-top: -6px;
+}
+
+.ratio-preview {
+  justify-self: start;
+  margin: -4px 0 0;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--accent-deep);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.rating-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rating-star {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--separator);
+  transition: transform 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.rating-star svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  stroke: none;
+}
+
+.rating-star.is-on {
+  background: var(--fill-strong);
+  color: var(--accent);
+}
+
+.rating-star:active {
+  transform: scale(0.92);
+}
+
+@media (max-width: 430px) {
+  .drink-head h1 {
+    font-size: 1.62rem;
+  }
+
+  .drink-head .muted {
+    font-size: 0.75rem;
+  }
+
+  .drink-new-btn {
+    padding: 0 11px;
+    font-size: 0.75rem;
+  }
+
+  .spec-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+:root[data-embed='1'] .drink-head h1 {
+  font-size: clamp(1.5rem, 5.6vw, 2rem);
+}

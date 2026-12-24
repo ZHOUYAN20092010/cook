@@ -27,6 +27,13 @@ HTTP 控制器：解析请求 → 调 service → 返回 JSON。
   GET    /api/kitchen?days=&limit=  能做 / 差一点 / 临期推荐，一次拿全
   GET    /api/kitchen/status        屯屯鼠数据源连通性
   GET    /api/kitchen/recipe/{id}   单道菜的备料情况（详情页用）
+  --- 以下为咖啡 / 调酒两个模块（同一张 drinks 表，kind=coffee|cocktail） ---
+  GET    /api/drinks?kind=coffee|cocktail&q=&method=&tag=&favorite=1  列表
+  POST   /api/drinks              新建配方，201
+  GET    /api/drinks/{id}         配方详情
+  PUT/PATCH /api/drinks/{id}      部分更新
+  DELETE /api/drinks/{id}         删除，204
+  POST   /api/drinks/{id}/cover   上传成品图（multipart，字段名 file）
 
 【加接口】先在 service 写业务函数，再来这里加 handler 和 register 一行。
 """
@@ -127,13 +134,22 @@ async def list_categories(request: web.Request) -> web.StreamResponse:
     return web.json_response(service.list_categories(_cfg(request)))
 
 
-async def upload_cover(request: web.Request) -> web.StreamResponse:
-    reader = await request.multipart()
+async def _read_cover(request: web.Request) -> tuple[str, bytes]:
+    """从 multipart 里取名为 file 的图片字段。"""
+    try:
+        reader = await request.multipart()
+    except (AssertionError, ValueError, web.HTTPException) as exc:
+        raise ApiError(400, "请用 multipart/form-data 上传图片，字段名 file") from exc
     field = await reader.next()
     if field is None or field.name != "file":
         raise ApiError(400, "请选择名为 file 的图片字段")
     content_type = field.headers.get("Content-Type", "")
     content = await field.read(decode=False)
+    return content_type, content
+
+
+async def upload_cover(request: web.Request) -> web.StreamResponse:
+    content_type, content = await _read_cover(request)
     image = service.save_cover(
         _cfg(request), _recipe_id(request), content_type, content
     )
@@ -249,6 +265,50 @@ async def kitchen_recipe(request: web.Request) -> web.StreamResponse:
     )
 
 
+# ------------------------------------------------- 咖啡 / 调酒
+#
+# 两个模块共用一组接口，列表用 ?kind=coffee|cocktail 区分；
+# 详情 / 更新 / 删除只看 id，前端按返回的 kind 回到对应模块。
+
+
+async def drink_collection(request: web.Request) -> web.StreamResponse:
+    cfg = _cfg(request)
+    if request.method == "POST":
+        return web.json_response(service.create_drink(cfg, await _json_body(request)), status=201)
+    params = request.rel_url.query
+    return web.json_response(
+        service.list_drinks(
+            cfg,
+            kind=params.get("kind", ""),
+            q=params.get("q", ""),
+            method=params.get("method", ""),
+            tag=params.get("tag", ""),
+            favorite=params.get("favorite", "") in ("1", "true", "True"),
+        )
+    )
+
+
+async def drink_item(request: web.Request) -> web.StreamResponse:
+    cfg = _cfg(request)
+    drink_id = _int_id(request, "配方")
+    if request.method == "DELETE":
+        service.delete_drink(cfg, drink_id)
+        return web.Response(status=204)
+    if request.method in ("PUT", "PATCH"):
+        return web.json_response(
+            service.update_drink(cfg, drink_id, await _json_body(request))
+        )
+    return web.json_response(service.get_drink(cfg, drink_id))
+
+
+async def upload_drink_cover(request: web.Request) -> web.StreamResponse:
+    content_type, content = await _read_cover(request)
+    image = service.save_drink_cover(
+        _cfg(request), _int_id(request, "配方"), content_type, content
+    )
+    return web.json_response({"image": image})
+
+
 def register(app: web.Application) -> None:
     app.router.add_get("/health", health)
     app.router.add_get("/api/recipes", list_recipes)
@@ -277,3 +337,11 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/kitchen", kitchen_plan)
     app.router.add_get("/api/kitchen/status", kitchen_source)
     app.router.add_get("/api/kitchen/recipe/{id}", kitchen_recipe)
+    # 咖啡 / 调酒：/api/drinks 集合与 /{id} 分开注册
+    app.router.add_get("/api/drinks", drink_collection)
+    app.router.add_post("/api/drinks", drink_collection)
+    app.router.add_get("/api/drinks/{id}", drink_item)
+    app.router.add_put("/api/drinks/{id}", drink_item)
+    app.router.add_patch("/api/drinks/{id}", drink_item)
+    app.router.add_delete("/api/drinks/{id}", drink_item)
+    app.router.add_post("/api/drinks/{id}/cover", upload_drink_cover)

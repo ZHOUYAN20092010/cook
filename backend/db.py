@@ -61,6 +61,40 @@ CREATE TABLE IF NOT EXISTS pantry_items (
     updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_pantry_expires ON pantry_items(expires_on);
+
+-- 咖啡 / 调酒：一杯一个配方，kind 区分模块（coffee / cocktail）。
+-- 两类字段放同一张表：公共的 title/method/tags/steps/note/image/favorite/rating 共用，
+-- 咖啡专用 beans/roast/grind/dose_g/water_g/temp_c/brew_seconds，
+-- 调酒专用 base/ingredients/glass/ice/garnish/abv，各自留空互不影响。
+CREATE TABLE IF NOT EXISTS drinks (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind          TEXT NOT NULL DEFAULT 'coffee',  -- coffee | cocktail
+    title         TEXT NOT NULL,                  -- 咖啡名 / 酒名
+    method        TEXT NOT NULL DEFAULT '',       -- 咖啡：冲煮方式；调酒：调法（摇匀 / 搅拌…）
+    beans         TEXT NOT NULL DEFAULT '',       -- 咖啡：豆子（产地 / 处理法）
+    roast         TEXT NOT NULL DEFAULT '',       -- 咖啡：烘焙度
+    grind         TEXT NOT NULL DEFAULT '',       -- 咖啡：研磨度
+    dose_g        REAL NOT NULL DEFAULT 0,        -- 咖啡：粉量（g）
+    water_g       REAL NOT NULL DEFAULT 0,        -- 咖啡：水量 / 液重（g）
+    temp_c        INTEGER NOT NULL DEFAULT 0,     -- 咖啡：水温（℃）
+    brew_seconds  INTEGER NOT NULL DEFAULT 0,     -- 咖啡：萃取时间（秒）
+    base          TEXT NOT NULL DEFAULT '',       -- 调酒：基酒
+    ingredients   TEXT NOT NULL DEFAULT '',       -- 调酒（咖啡也可用）：配方，一行一样，如「金酒 45ml」
+    glass         TEXT NOT NULL DEFAULT '',       -- 调酒：杯型
+    ice           TEXT NOT NULL DEFAULT '',       -- 调酒：冰
+    garnish       TEXT NOT NULL DEFAULT '',       -- 调酒：装饰
+    abv           REAL NOT NULL DEFAULT 0,        -- 调酒：酒精度（% vol）
+    tags          TEXT NOT NULL DEFAULT '',       -- 风味标签，逗号分隔
+    rating        INTEGER NOT NULL DEFAULT 0,     -- 0 = 未评分，1-5 星
+    steps         TEXT NOT NULL DEFAULT '',       -- 做法，一行一步
+    note          TEXT NOT NULL DEFAULT '',       -- 备注 / 心得
+    image         TEXT NOT NULL DEFAULT '',       -- 封面：/media/xxx.jpg
+    favorite      INTEGER NOT NULL DEFAULT 0,     -- 收藏
+    created_at    TEXT NOT NULL DEFAULT '',
+    updated_at    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_drinks_kind ON drinks(kind);
+CREATE INDEX IF NOT EXISTS idx_drinks_updated ON drinks(updated_at);
 """
 
 # 轻量迁移：只做加列，老库不用删库重建。

@@ -213,8 +213,8 @@ def _unlink_media(cfg: Any, image: str) -> None:
         pass
 
 
-def save_cover(cfg: Any, recipe_id: int, content_type: str, content: bytes) -> str:
-    """校验并保存封面图，返回 /media/xxx 形式的相对路径。"""
+def _write_cover_file(cfg: Any, content_type: str, content: bytes) -> tuple[str, Path]:
+    """校验封面并落盘，返回（/media/xxx 相对路径, 磁盘路径）。"""
     extension = COVER_EXTENSIONS.get(content_type.split(";", 1)[0].strip().lower())
     if not extension:
         raise ApiError(400, "只支持 JPG / PNG / WebP / GIF 图片")
@@ -228,6 +228,12 @@ def save_cover(cfg: Any, recipe_id: int, content_type: str, content: bytes) -> s
     target.mkdir(parents=True, exist_ok=True)
     path = target / name
     path.write_bytes(content)
+    return f"/media/{name}", path
+
+
+def save_cover(cfg: Any, recipe_id: int, content_type: str, content: bytes) -> str:
+    """校验并保存封面图，返回 /media/xxx 形式的相对路径。"""
+    image, path = _write_cover_file(cfg, content_type, content)
     old_image = ""
     try:
         with db.connect(cfg.db_path) as conn:
@@ -235,7 +241,7 @@ def save_cover(cfg: Any, recipe_id: int, content_type: str, content: bytes) -> s
             if row is None:
                 raise ApiError(404, "食谱不存在")
             old_image = row.get("image", "")
-            repository.set_cover(conn, recipe_id, f"/media/{name}", now_str())
+            repository.set_cover(conn, recipe_id, image, now_str())
     except Exception:
         path.unlink(missing_ok=True)
         raise
@@ -243,7 +249,7 @@ def save_cover(cfg: Any, recipe_id: int, content_type: str, content: bytes) -> s
     # 换封面后清掉旧文件，避免媒体目录一直涨
     if old_image:
         _unlink_media(cfg, old_image)
-    return f"/media/{name}"
+    return image
 
 
 def _valid_day(value: Any) -> str:
@@ -655,3 +661,231 @@ async def kitchen_recipe(cfg: Any, recipe_id: int, days: Any = None) -> dict[str
         "source": _source_payload(snap, origin),
         "days": horizon,
     }
+
+
+# ---------------------------------------------------------------- 咖啡 / 调酒
+#
+# 两个模块共用一张 drinks 表和一组 CRUD，靠 kind 区分：
+# - coffee：method（冲煮方式）+ 萃取参数（豆子 / 烘焙 / 研磨 / 粉量 / 水量 / 水温 / 时间）；
+# - cocktail：method（调法）+ 配方（基酒 / 配方行 / 杯型 / 冰 / 装饰 / 酒精度）。
+# 校验按 kind 给不同提示，但字段本身两类都收，前端只展示对应的那组。
+
+DRINK_KINDS = ("coffee", "cocktail")
+DRINK_KIND_LABELS = {"coffee": "咖啡", "cocktail": "调酒"}
+_DRINK_NAME_LABELS = {"coffee": "咖啡名", "cocktail": "酒名"}
+
+_DRINK_TEXT_FIELDS: dict[str, tuple[str, int]] = {
+    "title": ("名称", 100),
+    "method": ("做法", 40),
+    "beans": ("豆子", 200),
+    "roast": ("烘焙度", 20),
+    "grind": ("研磨度", 60),
+    "base": ("基酒", 80),
+    "ingredients": ("配方", 4000),
+    "glass": ("杯型", 40),
+    "ice": ("冰", 40),
+    "garnish": ("装饰", 80),
+    "steps": ("做法步骤", 8000),
+    "note": ("备注", 2000),
+}
+# 字段 → (中文名, 最小值, 最大值)
+_DRINK_FLOAT_FIELDS: dict[str, tuple[str, float, float]] = {
+    "dose_g": ("粉量", 0, 5000),
+    "water_g": ("水量", 0, 10000),
+    "abv": ("酒精度", 0, 100),
+}
+_DRINK_INT_FIELDS: dict[str, tuple[str, int, int]] = {
+    "temp_c": ("水温", 0, 100),
+    "brew_seconds": ("萃取时间", 0, 86400),
+    "rating": ("评分", 0, 5),
+}
+_DRINK_DEFAULT_TEXT = ("method", "beans", "roast", "grind", "base", "ingredients",
+                       "glass", "ice", "garnish", "steps", "note")
+
+
+def _valid_drink_kind(value: Any) -> str:
+    kind = value.strip() if isinstance(value, str) else ""
+    if kind not in DRINK_KINDS:
+        raise ApiError(400, "类型必须是 coffee 或 cocktail")
+    return kind
+
+
+def _clean_drink(payload: Any, *, partial: bool = False, kind: str = "") -> dict[str, Any]:
+    """清洗咖啡 / 调酒写请求；partial=True 用于 PUT / PATCH。"""
+    if not isinstance(payload, dict):
+        raise ApiError(400, "请求体必须是 JSON 对象")
+    if not partial:
+        kind = _valid_drink_kind(payload.get("kind"))
+    name_label = _DRINK_NAME_LABELS.get(kind, "名称")
+
+    data: dict[str, Any] = {}
+    for key, (label, limit) in _DRINK_TEXT_FIELDS.items():
+        if key not in payload:
+            if key == "title" and not partial:
+                raise ApiError(400, f"请填写{name_label}")
+            continue
+        raw = payload[key]
+        value = "" if raw is None else raw
+        if not isinstance(value, str):
+            raise ApiError(400, f"{label}必须是文本")
+        value = value.strip()
+        if key == "title":
+            if not value:
+                raise ApiError(400, f"{name_label}不能为空")
+            label = name_label
+        if len(value) > limit:
+            raise ApiError(400, f"{label}不能超过 {limit} 个字")
+        data[key] = value
+
+    for key, (label, low, high) in _DRINK_FLOAT_FIELDS.items():
+        if key not in payload:
+            continue
+        raw = payload[key]
+        if raw in (None, ""):
+            value_f = 0.0
+        elif isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ApiError(400, f"{label}必须是数字")
+        else:
+            value_f = round(float(raw), 1)
+        if not low <= value_f <= high:
+            raise ApiError(400, f"{label}必须在 {low:g} 到 {high:g} 之间")
+        data[key] = value_f
+
+    for key, (label, low, high) in _DRINK_INT_FIELDS.items():
+        if key not in payload:
+            continue
+        raw = payload[key]
+        if raw in (None, ""):
+            value_i = 0
+        elif isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ApiError(400, f"{label}必须是整数")
+        elif isinstance(raw, float) and not raw.is_integer():
+            raise ApiError(400, f"{label}必须是整数")
+        else:
+            value_i = int(raw)
+        if not low <= value_i <= high:
+            raise ApiError(400, f"{label}必须在 {low} 到 {high} 之间")
+        data[key] = value_i
+
+    if "tags" in payload:
+        data["tags"] = _clean_tags(payload["tags"])
+
+    if "favorite" in payload:
+        raw = payload["favorite"]
+        if isinstance(raw, bool):
+            data["favorite"] = int(raw)
+        elif raw in (0, 1) and not isinstance(raw, bool):
+            data["favorite"] = int(raw)
+        else:
+            raise ApiError(400, "收藏状态必须是布尔值")
+
+    if not partial:
+        for key in _DRINK_DEFAULT_TEXT:
+            data.setdefault(key, "")
+        for key in _DRINK_FLOAT_FIELDS:
+            data.setdefault(key, 0.0)
+        for key in _DRINK_INT_FIELDS:
+            data.setdefault(key, 0)
+        data.setdefault("tags", "")
+        data.setdefault("favorite", 0)
+        data.setdefault("image", "")
+    return data
+
+
+def _present_drink(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    result = dict(row)
+    raw_tags = result.pop("tags", "")
+    result["tags"] = [item for item in raw_tags.split(",") if item]
+    result["favorite"] = bool(result.get("favorite", 0))
+    result["kind"] = result.get("kind", "coffee")
+    dose = float(result.get("dose_g") or 0)
+    water = float(result.get("water_g") or 0)
+    # 咖啡顺手算好粉水比（1:x），前端直接显示，不用两边各算一遍
+    result["ratio"] = round(water / dose, 1) if result["kind"] == "coffee" and dose > 0 and water > 0 else 0
+    return result
+
+
+def list_drinks(
+    cfg: Any,
+    kind: str = "",
+    q: str = "",
+    method: str = "",
+    tag: str = "",
+    favorite: bool = False,
+) -> list[dict[str, Any]]:
+    kind = kind.strip()[:20]
+    if kind:
+        _valid_drink_kind(kind)
+    q, method, tag = q.strip()[:100], method.strip()[:40], tag.strip()[:MAX_TAG_LEN]
+    with db.connect(cfg.db_path) as conn:
+        rows = repository.list_drinks(
+            conn, kind=kind, q=q, method=method, tag=tag, favorite=favorite
+        )
+    return [item for row in rows if (item := _present_drink(row)) is not None]
+
+
+def get_drink(cfg: Any, drink_id: int) -> dict[str, Any]:
+    with db.connect(cfg.db_path) as conn:
+        row = repository.get_drink(conn, drink_id)
+    if row is None:
+        raise ApiError(404, "配方不存在")
+    return _present_drink(row)  # type: ignore[return-value]
+
+
+def create_drink(cfg: Any, payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ApiError(400, "请求体必须是 JSON 对象")
+    kind = _valid_drink_kind(payload.get("kind"))
+    data = _clean_drink(payload, kind=kind)
+    stamp = now_str()
+    data["kind"] = kind
+    data["created_at"] = stamp
+    data["updated_at"] = stamp
+    with db.connect(cfg.db_path) as conn:
+        row = repository.insert_drink(conn, data)
+    return _present_drink(row)  # type: ignore[return-value]
+
+
+def update_drink(cfg: Any, drink_id: int, payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ApiError(400, "请求体必须是 JSON 对象")
+    with db.connect(cfg.db_path) as conn:
+        existing = repository.get_drink(conn, drink_id)
+        if existing is None:
+            raise ApiError(404, "配方不存在")
+        if "kind" in payload and payload["kind"] != existing["kind"]:
+            raise ApiError(400, "不能修改配方类型")
+        data = _clean_drink(payload, partial=True, kind=existing["kind"])
+        row = repository.update_drink(conn, drink_id, data, now_str())
+    return _present_drink(row)  # type: ignore[return-value]
+
+
+def delete_drink(cfg: Any, drink_id: int) -> None:
+    with db.connect(cfg.db_path) as conn:
+        row = repository.get_drink(conn, drink_id)
+        if row is None:
+            raise ApiError(404, "配方不存在")
+        repository.delete_drink(conn, drink_id)
+    if row.get("image"):
+        _unlink_media(cfg, row["image"])
+
+
+def save_drink_cover(cfg: Any, drink_id: int, content_type: str, content: bytes) -> str:
+    """咖啡 / 调酒封面：和食谱封面走同一套落盘与清理逻辑。"""
+    image, path = _write_cover_file(cfg, content_type, content)
+    old_image = ""
+    try:
+        with db.connect(cfg.db_path) as conn:
+            row = repository.get_drink(conn, drink_id)
+            if row is None:
+                raise ApiError(404, "配方不存在")
+            old_image = row.get("image", "")
+            repository.set_drink_cover(conn, drink_id, image, now_str())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    if old_image:
+        _unlink_media(cfg, old_image)
+    return image

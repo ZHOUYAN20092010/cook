@@ -64,7 +64,50 @@ export interface Stats {
   cooked: number
   /** 一次都没做过的食谱道数，侧栏「没做过」用它 */
   uncooked: number
+  /** 咖啡配方数 */
+  coffee: number
+  /** 调酒配方数 */
+  cocktails: number
 }
+
+/** 咖啡 / 调酒模块：同一张 drinks 表，kind 区分 */
+export type DrinkKind = 'coffee' | 'cocktail'
+
+export interface Drink {
+  id: number
+  kind: DrinkKind
+  title: string
+  /** 咖啡：冲煮方式；调酒：调法（摇匀 / 搅拌…） */
+  method: string
+  /* ---- 咖啡专用 ---- */
+  beans: string
+  roast: string
+  grind: string
+  dose_g: number
+  water_g: number
+  temp_c: number
+  brew_seconds: number
+  /* ---- 调酒专用 ---- */
+  base: string
+  ingredients: string
+  glass: string
+  ice: string
+  garnish: string
+  abv: number
+  /* ---- 共用 ---- */
+  tags: string[]
+  rating: number
+  steps: string
+  note: string
+  image: string
+  favorite: boolean
+  /** 咖啡粉水比（1:ratio），后端按 water_g / dose_g 算好；调酒恒为 0 */
+  ratio: number
+  created_at: string
+  updated_at: string
+}
+
+export type DrinkInput = Omit<Drink, 'id' | 'created_at' | 'updated_at' | 'ratio'>
 
 /** 功能开关快照，来自 GET /api/features */
 export interface Features {

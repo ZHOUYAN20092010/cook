@@ -2,7 +2,7 @@
 
 记录美食做法的小项目。技术骨架沿用屯屯鼠的四层结构，视觉仿 iOS 的食记 Foodii，交互细节借屯屯鼠（分段筛选、一键快捷 + 撤销条、悬浮新增），并且**可以直接嵌进 Home Assistant 仪表盘**。
 
-0.2.0 起和「屯屯鼠」打通：拿对方的在库食材反查哪道菜现在就能做、还差几样、这顿能顺带用掉哪些临期食材（见「联动『屯屯鼠』：能做啥」）。0.2.1 起改为**按屯屯鼠的食材字典**匹配（食材正名 > 别名 > 商品名兜底），不再只靠商品名猜。
+0.2.0 起和「屯屯鼠」打通：拿对方的在库食材反查哪道菜现在就能做、还差几样、这顿能顺带用掉哪些临期食材（见「联动『屯屯鼠』：能做啥」）。0.2.1 起改为**按屯屯鼠的食材字典**匹配（食材正名 > 别名 > 商品名兜底），不再只靠商品名猜。0.3.0 起新增**咖啡**与**调酒**两个独立模块（见「咖啡与调酒」），有各自的字段、列表、详情和表单。
 
 - 前端：Vue 3 + TypeScript + Vite + Pinia
 - 后端：aiohttp + SQLite，`routes → service → repository → db` 四层
@@ -40,13 +40,14 @@ backend/.venv/Scripts/python.exe backend/app.py
 | 位置 | 说明 |
 |---|---|
 | 首页 | 两列白边「贴纸」照片墙（Foodii 风）、搜索、分类胶囊、网格/列表切换、随机翻一道菜 |
+| 咖啡 / 调酒 | 独立模块：按做法筛选、看收藏、搜索；卡片显示粉水比 / 酒精度与评分；详情看参数与步骤，表单按模块显示专属字段 |
 | 分段筛选 | 全部 / 收藏 / 做过 / 没做过，对应接口 `favorite` 与 `cooked` 参数 |
 | 卡片「做了」 | 右上角一键记一次今天做菜，底部弹 5 秒撤销条（借屯屯鼠的快捷出库） |
 | 详情页 | 大图 + 份数/时间胶囊、食材可勾选、步骤清单、收藏、今天做了、编辑与删除 |
 | 美食日历 | 按月看每天做了什么，点格子跳详情 |
 | 能做啥 | 读屯屯鼠的在库食材，分「材料齐的 / 差一两样 / 全部」，标出能用掉的临期食材与缺料；顶部是数据源连接状态 |
 | 贴纸墙 | 收藏与成就式贴纸展示 |
-| 左侧栏 | 浏览（食谱 / 能做啥 / 日历 / 贴纸墙）、状态（全部 / 收藏 / 做过 / 没做过）、分类三段，带计数 |
+| 左侧栏 | 浏览（食谱 / 咖啡 / 调酒 / 能做啥 / 日历 / 贴纸墙）、状态（全部 / 收藏 / 做过 / 没做过）、分类三段，带计数；在咖啡 / 调酒模块只显示浏览，状态和分类是食谱专用的 |
 | 右下角 + | 悬浮新增，替代顶栏按钮，拇指可达 |
 
 **左侧栏的两种形态**（照屯屯鼠的做法，只由 CSS 决定，组件不判断屏宽）：
@@ -54,7 +55,7 @@ backend/.venv/Scripts/python.exe backend/app.py
 - **≥1100px**：常驻在左侧，`sticky` 跟随滚动；顶部品牌栏、底部 tab 栏、悬浮 + 全部让位，品牌挪进侧栏，写菜走侧栏底部的「写一道新菜」。主内容列上限 980px 居中，照片墙改三列。
 - **<1100px**：变成抽屉，左上角胶囊按钮唤出，点遮罩、按 Esc、选完任意一项、换页都会自动收起。
 - 状态和分类直接读写 `stores/recipes.ts`，所以宽屏在侧栏点「做过」、窄屏在页内点分段，两边永远一致（页内分段在宽屏会自动隐藏，避免重复）。
-- 侧栏计数来自 `/api/stats`（`recipes / favorites / cooked / uncooked`），分类计数来自 `/api/categories`；食谱列表一变就重算。
+- 侧栏计数来自 `/api/stats`（`recipes / favorites / cooked / uncooked / coffee / cocktails`），分类计数来自 `/api/categories`；列表一变或换页就重算。
 - `?embed=1` 的 HA 卡片模式**不显示侧栏**——卡片本来就窄，再塞 246px 会把照片墙压没。
 
 
@@ -224,7 +225,12 @@ panel_iframe:
 | `frontend/src/api/pantry.ts` | 食材保管接口封装（预留，先探 `/api/features` 再显示入口） |
 | `frontend/src/stores/recipes.ts` | 列表、筛选条件（含 cooked/favorite）、分类候选 |
 | `frontend/src/components/RecipeCard.vue` | 贴纸卡片 + 「做了」按钮（按钮在链接外，避免 a 套 button） |
+| `frontend/src/components/DrinkCard.vue` | 咖啡 / 调酒卡片：照片 + 关键参数角标 + 评分星星 |
+| `frontend/src/data/drinkOptions.ts` | 咖啡 / 调酒表单的输入建议（做法、烘焙度、基酒、杯型…），只提示不限制 |
 | `frontend/src/views/HomeView.vue` | 首页：照片墙、分段筛选、快捷打卡与撤销条 |
+| `frontend/src/views/DrinkListView.vue` | 咖啡 / 调酒列表共用，路由 `meta.kind` 区分；搜索 / 做法 / 收藏筛选在前端做 |
+| `frontend/src/views/DrinkDetailView.vue` | 咖啡 / 调酒详情：参数网格、配方清单、步骤勾选、收藏与编辑 |
+| `frontend/src/views/DrinkEditView.vue` | 咖啡 / 调酒新建与编辑共用，按 `meta.kind` 显示不同字段组 |
 | `frontend/src/views/CalendarView.vue` | 美食日历 |
 | `frontend/src/views/StickersView.vue` | 贴纸墙 |
 | `frontend/src/views/RecipeDetailView.vue` | 详情：食材勾选、步骤清单、收藏、打卡 |
@@ -247,7 +253,7 @@ panel_iframe:
 | POST | `/api/recipes/{id}/cook-logs` | 打卡 `{cooked_on, note}`，同天同菜只留一条（空心得不覆盖旧心得） |
 | DELETE | `/api/cook-logs/{id}` | 撤销一条打卡，204 |
 | GET | `/api/calendar?month=YYYY-MM` | 月度日历 |
-| GET | `/api/stats` | 食谱 / 收藏 / 做菜总数，以及 `cooked`（做过几道）与 `uncooked`（没做过几道） |
+| GET | `/api/stats` | 食谱 / 收藏 / 做菜总数，以及 `cooked`（做过几道）、`uncooked`（没做过几道）、`coffee`（咖啡配方数）、`cocktails`（调酒配方数） |
 | GET | `/api/categories` | 分类候选及数量 |
 | GET | `/api/features` | 功能开关快照 `{pantry, pantry_expiring_days}` |
 | GET | `/api/pantry` | 在库食材，含 `days_left` / `status`（预留，默认 501） |
@@ -259,6 +265,12 @@ panel_iframe:
 | GET | `/api/kitchen?days=&limit=&refresh=1` | **联动屯屯鼠**：能做 / 差一点 / 临期推荐，一次拿全 |
 | GET | `/api/kitchen/status` | 数据源连通性（页面顶部那条连接状态） |
 | GET | `/api/kitchen/recipe/{id}` | 单道菜的备料情况（详情页「材料齐了 / 还差几样」） |
+| GET | `/api/drinks?kind=coffee\|cocktail&q=&method=&tag=&favorite=1` | 咖啡 / 调酒列表，按最近更新排序；`kind` 不传返回全部 |
+| POST | `/api/drinks` | 新建配方，`kind` 必填（`coffee` / `cocktail`），201 |
+| GET | `/api/drinks/{id}` | 配方详情；咖啡附带 `ratio`（粉水比 1:ratio），不存在 404 |
+| PUT / PATCH | `/api/drinks/{id}` | 部分更新；不允许改 `kind` |
+| DELETE | `/api/drinks/{id}` | 删除配方并清理封面，204 |
+| POST | `/api/drinks/{id}/cover` | 上传成品图（multipart，字段名 `file`，≤5MB） |
 
 错误统一 `{"error": "可读文案"}`，状态码 400 / 404 / 500；食材保管未启用时 501。封面文件走 `/media/xxx` 静态托管。
 
@@ -285,6 +297,18 @@ pantry_items(              -- 食材保管，预留表；API 由 FEATURE_PANTRY 
   amount, location,        -- 数量文本、存放位置（冷藏 / 冷冻 / 常温）
   expires_on,              -- YYYY-MM-DD，'' = 不记保质期
   note, created_at, updated_at
+)
+
+drinks(                    -- 咖啡 / 调酒共用，kind 区分模块
+  id, kind,                -- coffee | cocktail
+  title, method,           -- 咖啡名 / 酒名；冲煮方式 / 调法
+  beans, roast, grind,     -- 咖啡：豆子、烘焙度、研磨度
+  dose_g, water_g, temp_c, brew_seconds,   -- 咖啡：粉量 g、水量 g、水温 ℃、萃取秒数
+  base, ingredients,       -- 调酒：基酒；配方一行一样（咖啡也可填配料）
+  glass, ice, garnish, abv,-- 调酒：杯型、冰、装饰、酒精度 % vol
+  tags, rating,            -- 风味标签（逗号分隔）；0=未评分，1-5 星
+  steps, note, image, favorite,
+  created_at, updated_at
 )
 ```
 
@@ -436,6 +460,22 @@ curl "http://127.0.0.1:8101/api/kitchen?days=3&limit=20"
 - 做菜后**不会**自动扣屯屯鼠的库存——那要对方提供出库接口，属于下一步；
 - 不缓存图片、不代理对方的 `/media`，卡片只显示食记自己的封面；
 - 不改 `/api/pantry/*` 的行为，两个模块各管各的。
+
+## 咖啡与调酒（0.3.0 起）
+
+两个模块共用 `drinks` 表和一组 CRUD，导航里各占一项（`/coffee`、`/cocktails`），侧栏与底部 tab 都有入口。字段按模块展示：
+
+| 模块 | 专属字段 | 卡片角标 |
+|---|---|---|
+| 咖啡 | 豆子、烘焙度、研磨度、粉量（g）、水量（g）、水温（℃）、萃取时间（秒）、配料（可留空） | 粉水比 `1:x`（没填则水温 / 做法） |
+| 调酒 | 基酒、配方（一行一样，如「金酒 45ml」）、杯型、冰、装饰、酒精度（% vol） | 酒精度 `xx% vol`（没填则基酒 / 做法） |
+
+共用：名称、冲煮方式 / 调法、风味标签、评分（1-5 星，可清空）、收藏、成品图、步骤（可逐项勾选）、心得笔记。
+
+- **粉水比**：`water_g / dose_g` 由后端算好放在 `ratio` 字段里（保留 1 位小数），前端直接显示 `1:15`，不用两边各算一遍；水量与粉量填 0 时不显示。
+- **搜索与筛选**：列表一次拉全，前端做关键词、做法、只看收藏过滤，个人配方量小、切换没有等待。
+- **校验**：`kind` 只能是 `coffee` / `cocktail`；数值有范围（水温 0–100、评分 0–5、酒精度 0–100 等）；`PATCH` 不允许改 `kind`。
+- **不做的事**：咖啡 / 调酒不参与做菜日历、贴纸墙和屯屯鼠备料反查；它们的封面同样存 `/data/media/`，删除配方时一并清理。
 
 ## 怎么加功能
 

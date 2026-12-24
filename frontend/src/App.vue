@@ -19,6 +19,18 @@ const route = useRoute()
 const showChrome = computed(() => !route.meta.hideChrome)
 const showTab = computed(() => !route.meta.hideTab)
 
+/** 悬浮 + 写什么：在咖啡 / 调酒模块里新增对应配方，其余页面写食谱 */
+const newAction = computed(() => {
+  const path = route.path
+  if (path === '/coffee' || path.startsWith('/coffee/')) {
+    return { to: '/coffee/new', label: '写一杯咖啡' }
+  }
+  if (path === '/cocktails' || path.startsWith('/cocktails/')) {
+    return { to: '/cocktails/new', label: '记一杯调酒' }
+  }
+  return { to: '/recipe/new', label: '写一道新菜' }
+})
+
 const sideOpen = ref(false)
 const closeSide = () => (sideOpen.value = false)
 
@@ -63,7 +75,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
     <TabBar v-if="showTab" />
 
-    <RouterLink v-if="showTab" to="/recipe/new" class="fab" aria-label="写一道新菜">
+    <RouterLink v-if="showTab" :to="newAction.to" class="fab" :aria-label="newAction.label">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M12 5v14M5 12h14" />
       </svg>
